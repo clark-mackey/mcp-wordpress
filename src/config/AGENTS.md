@@ -31,9 +31,13 @@ Owns `src/config/`.
   explicit `MCP_WORDPRESS_CONFIG`) also needs `MCP_WORDPRESS_ALLOW_MULTI_SITE=true` or startup throws; the DXT manifest
   exposes both as `user_config` settings. `MCP_WORDPRESS_DEFAULT_SITE` selects the site for omitted tool targets; it
   must match a loaded site ID or startup fails. Explicit tool `site` arguments win, and this setting does not bypass
-  `MCP_WORDPRESS_ALLOW_MULTI_SITE`. After each load `getLoadInfo()` records the mode, the loaded file and its source,
-  the site IDs and (single-site) the paths searched; `wp_test_auth` reports it, because the host does not capture an
-  installed extension's stderr. Does not define its own validation rules.
+  `MCP_WORDPRESS_ALLOW_MULTI_SITE`. `MCP_WORDPRESS_ALLOWED_SITES` (comma-separated IDs) drops every other loaded site,
+  from any source, before tools see the map, so a site-locked edit server cannot reach another client; an unconfigured
+  ID is a startup error, and the default site must be inside the allowlist. `MCP_WORDPRESS_READ_ONLY=true` (validated
+  here, applied in `ToolRegistry`) registers only the tools in `src/server/readOnlyTools.ts`, a fail-closed allowlist.
+  After each load `getLoadInfo()` records the mode, the loaded file and its source, the site IDs and (single-site) the
+  paths searched; `wp_test_auth` reports it, because the host does not capture an installed extension's stderr. Does
+  not define its own validation rules.
 - `Config.ts` — singleton reading `process.env` into a typed `AppConfig`; exports `ConfigHelpers`.
 
 **Config files are never committed**: `mcp-wordpress.config.json` and `.env` are gitignored. Any example/test config

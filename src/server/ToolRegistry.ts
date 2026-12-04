@@ -10,6 +10,7 @@ import { ConfigurationValidator } from "@/config/ConfigurationSchema.js";
 import type { MCPToolSchema, JSONSchemaProperty } from "@/types/mcp.js";
 import { isUnsafePlainText, isUnsafeWordPressContent } from "@/security/InputValidator.js";
 import { LOCAL_FILE_ACCESS_ERROR_CODES } from "@/utils/validation/security.js";
+import { READ_ONLY_TOOLS } from "./readOnlyTools.js";
 import { captureReturnedCount } from "./toolResult.js";
 
 // Parameter names that carry WordPress post/page/comment body content — these legitimately
@@ -130,6 +131,7 @@ export class ToolRegistry {
   // after the tools that are registered before it.
   private toolExecutionTracker: ToolExecutionTracker | undefined;
   private readonly defaultSiteId: string | undefined;
+  private readonly readOnly: boolean;
 
   constructor(
     server: McpServer,
@@ -141,6 +143,7 @@ export class ToolRegistry {
     this.defaultSiteId = ConfigurationValidator.validateDefaultSite(process.env.MCP_WORDPRESS_DEFAULT_SITE, [
       ...wordpressClients.keys(),
     ]);
+    this.readOnly = ConfigurationValidator.validateReadOnly(process.env.MCP_WORDPRESS_READ_ONLY);
   }
 
   /**
@@ -169,6 +172,8 @@ export class ToolRegistry {
       const tools = toolInstance.getTools();
 
       tools.forEach((tool: unknown) => {
+        // Read-only mode does not register write tools at all, so a write is impossible rather than refused.
+        if (this.readOnly && !READ_ONLY_TOOLS.has((tool as ToolDefinition).name)) return;
         this.registerTool(tool as ToolDefinition);
       });
     });
