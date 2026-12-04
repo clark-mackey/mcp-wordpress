@@ -107,7 +107,9 @@ export class ServerConfiguration {
       if (!ConfigHelpers.isCI() && !ConfigHelpers.isTest() && process.env.MCP_WORDPRESS_ALLOW_MULTI_SITE !== "true") {
         throw new Error("MCP_WORDPRESS_CONFIG_JSON requires MCP_WORDPRESS_ALLOW_MULTI_SITE=true.");
       }
-      const multiSite = await this.loadMultiSiteConfig(configLabel, "env", process.env.MCP_WORDPRESS_CONFIG_JSON);
+      const multiSite = this.restrictToAllowedSites(
+        await this.loadMultiSiteConfig(configLabel, "env", process.env.MCP_WORDPRESS_CONFIG_JSON),
+      );
       ConfigurationValidator.validateDefaultSite(process.env.MCP_WORDPRESS_DEFAULT_SITE, [...multiSite.clients.keys()]);
       this.loadInfo = {
         mode: "multi-site",
@@ -134,7 +136,7 @@ export class ServerConfiguration {
           searched,
         });
       }
-      const singleSite = this.loadSingleSiteFromEnv(mcpConfig);
+      const singleSite = this.restrictToAllowedSites(this.loadSingleSiteFromEnv(mcpConfig));
       ConfigurationValidator.validateDefaultSite(process.env.MCP_WORDPRESS_DEFAULT_SITE, [
         ...singleSite.clients.keys(),
       ]);
@@ -169,10 +171,26 @@ export class ServerConfiguration {
     // IDs, client construction) must stop startup rather than silently
     // falling back to single-site env config — loadMultiSiteConfig() already
     // logs a fatal diagnostic and rethrows.
-    const multiSite = await this.loadMultiSiteConfig(configPath, source);
+    const multiSite = this.restrictToAllowedSites(await this.loadMultiSiteConfig(configPath, source));
     ConfigurationValidator.validateDefaultSite(process.env.MCP_WORDPRESS_DEFAULT_SITE, [...multiSite.clients.keys()]);
     this.loadInfo = { mode: "multi-site", configPath, source, siteIds: multiSite.configs.map((site) => site.id) };
     return multiSite;
+  }
+
+  /** Drop every site MCP_WORDPRESS_ALLOWED_SITES does not name, so no tool can reach it. */
+  private restrictToAllowedSites(loaded: { clients: Map<string, WordPressClient>; configs: SiteConfig[] }): {
+    clients: Map<string, WordPressClient>;
+    configs: SiteConfig[];
+  } {
+    const allowed = ConfigurationValidator.validateAllowedSites(
+      process.env.MCP_WORDPRESS_ALLOWED_SITES,
+      loaded.configs.map((site) => site.id),
+    );
+    if (!allowed) return loaded;
+    return {
+      clients: new Map([...loaded.clients].filter(([id]) => allowed.includes(id))),
+      configs: loaded.configs.filter((site) => allowed.includes(site.id)),
+    };
   }
 
   /**

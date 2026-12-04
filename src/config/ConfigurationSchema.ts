@@ -288,6 +288,33 @@ export class ConfigurationValidator {
   }
 
   /**
+   * MCP_WORDPRESS_ALLOWED_SITES: comma-separated site IDs this process may serve; every other configured site is
+   * dropped at load. Blank or unset means no restriction. An ID that is not configured is a startup error, so a typo
+   * can never widen access or leave the process serving nothing.
+   */
+  static validateAllowedSites(rawAllowedSites: string | undefined, siteIds: string[]): string[] | undefined {
+    if (!rawAllowedSites?.trim()) return undefined;
+    const allowed = [...new Set(rawAllowedSites.split(",").map((id) => id.trim()))].filter(Boolean);
+    const unknown = allowed.filter((id) => !siteIds.includes(id));
+    if (allowed.length === 0 || unknown.length > 0) {
+      throw new Error(
+        `MCP_WORDPRESS_ALLOWED_SITES "${rawAllowedSites}" names ${unknown.length ? `unconfigured site(s) ${unknown.join(", ")}` : "no site"}. ` +
+          `Configured site IDs: ${siteIds.join(", ") || "(none)"}`,
+      );
+    }
+    return allowed;
+  }
+
+  /** MCP_WORDPRESS_READ_ONLY: "true" registers only read tools; blank, unset or "false" registers all. */
+  static validateReadOnly(rawReadOnly: string | undefined): boolean {
+    const value = rawReadOnly?.trim().toLowerCase() || "false";
+    if (value !== "true" && value !== "false") {
+      throw new Error(`MCP_WORDPRESS_READ_ONLY must be "true" or "false", got "${rawReadOnly}"`);
+    }
+    return value === "true";
+  }
+
+  /**
    * Validate environment configuration for single-site mode
    */
   static validateEnvironmentConfig(env: Record<string, string | undefined>): EnvironmentConfigType {
