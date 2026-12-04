@@ -69,6 +69,15 @@ import { SiteOperations } from "./operations/site.js";
 
 /** Header the companion mu-plugin reads when the host strips Authorization. Keep in step with bin/connect.js. */
 export const AUTH_FALLBACK_HEADER = "X-MCP-WP-Auth";
+/**
+ * True when the endpoint carries an http(s) scheme. Schemes are case-insensitive (RFC 3986), and WHATWG URL parsing
+ * accepts `https:host` without slashes, so a plain `startsWith("http")` would misroute `HTTPS://...` as a relative path.
+ */
+export const isAbsoluteHttpUrl = (endpoint: string): boolean => /^https?:/i.test(endpoint);
+/** Credential headers fetch would forward on a cross-origin redirect (it strips only Authorization). */
+const REDIRECT_UNSAFE_AUTH_HEADERS = new Set(
+  [AUTH_FALLBACK_HEADER, "X-API-Key", "X-WP-Nonce"].map((h) => h.toLowerCase()),
+);
 
 /**
  * WordPress REST API Client
@@ -296,6 +305,23 @@ export class WordPressClient implements IWordPressClient {
     }
   }
 
+  /**
+   * Validate an absolute request endpoint. Requests carry this site's auth headers,
+   * so besides the SSRF guard the URL must have the configured site's exact origin
+   * (protocol, host and port; www and non-www differ).
+   */
+  protected validateSiteUrl(endpoint: string): string {
+    const url = this.validateAndSanitizeUrl(endpoint);
+    const requested = new URL(url).origin;
+    const site = new URL(this.baseUrl).origin;
+    if (requested !== site) {
+      throw new WordPressAPIError(
+        `Refusing to send credentials to ${requested}: absolute endpoints must use the configured site origin ${site}`,
+      );
+    }
+    return url;
+  }
+
   private getAuthFromEnv(): AuthConfig {
     const cfg = config();
     const wp = cfg.wordpress;
@@ -510,6 +536,8 @@ export class WordPressClient implements IWordPressClient {
     try {
       const response = await fetch(`${this.baseUrl}/wp-json/jwt-auth/v1/token`, {
         method: "POST",
+        // A 307/308 would resend the username and password to the redirect target.
+        redirect: "error",
         headers: {
           "Content-Type": "application/json",
         },
@@ -587,15 +615,15 @@ export class WordPressClient implements IWordPressClient {
     data: unknown = null,
     options: RequestOptions = {},
   ): Promise<RawResponse<T>> {
+    const cleanEndpoint = endpoint.replace(/^\/+/, "");
+    // Absolute URLs pass the SSRF guard and must match the site origin; keep their query
+    // string: plugin REST routes outside /wp/v2 (e.g. redirection/v1) take list filters there.
+    const url = isAbsoluteHttpUrl(endpoint)
+      ? `${this.validateSiteUrl(endpoint)}${new URL(endpoint).search}`
+      : `${this.apiUrl}/${cleanEndpoint}`;
+
     const timer = startTimer();
     this._stats.totalRequests++;
-
-    const cleanEndpoint = endpoint.replace(/^\/+/, "");
-    // Validate absolute URLs through the same SSRF guard as the site URL, keeping their query
-    // string: plugin REST routes outside /wp/v2 (e.g. redirection/v1) take list filters there.
-    const url = endpoint.startsWith("http")
-      ? `${this.validateAndSanitizeUrl(endpoint)}${new URL(endpoint).search}`
-      : `${this.apiUrl}/${cleanEndpoint}`;
 
     const {
       headers: customHeaders,
@@ -611,9 +639,15 @@ export class WordPressClient implements IWordPressClient {
     };
 
     this.addAuthHeaders(baseHeaders);
-    // fetch strips Authorization on a cross-origin redirect but forwards custom headers, so with
-    // the fallback header on, a redirect would hand the app password to the redirect target.
-    const blockRedirects = AUTH_FALLBACK_HEADER in baseHeaders;
+    // fetch strips Authorization on a cross-origin redirect but forwards custom headers, so any
+    // credential carried in a custom header (fallback auth, API key, nonce) would reach the
+    // redirect target. Refuse redirects whenever one is present (header names are case-insensitive,
+    // and callers may pass their own via options.headers).
+    // ponytail: refuses same-origin redirects too; following same-origin hops manually is the upgrade
+    // if a host's trailing-slash or canonical redirect ever breaks API-key or cookie auth.
+    const blockRedirects = Object.keys(baseHeaders).some((name) =>
+      REDIRECT_UNSAFE_AUTH_HEADERS.has(name.toLowerCase()),
+    );
 
     const requestTimeout = options.timeout || this.timeout;
     const configuredRetries =

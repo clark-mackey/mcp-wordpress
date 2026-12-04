@@ -591,6 +591,62 @@ describe("WordPressClient", () => {
     });
   });
 
+  describe("Absolute endpoint origin guard", () => {
+    it("should send same-origin absolute URLs with auth headers", async () => {
+      await client.get("https://test.example.com/wp-json/seopress/v1/posts/1");
+
+      expect(mockFetch).toHaveBeenCalledTimes(1);
+      const [url, options] = mockFetch.mock.calls[0];
+      expect(url).toBe("https://test.example.com/wp-json/seopress/v1/posts/1");
+      expect(options.headers.Authorization).toMatch(/^Basic /);
+    });
+
+    it.each([
+      ["another host", "https://evil.example.net/wp-json/wp/v2/posts"],
+      ["a www/non-www mismatch", "https://www.test.example.com/wp-json/wp/v2/posts"],
+      ["a lookalike host suffix", "https://test.example.com.evil.net/wp-json/wp/v2/posts"],
+      ["userinfo pointing elsewhere", "https://test.example.com@evil.example.net/wp-json/wp/v2/posts"],
+      ["a different port", "https://test.example.com:8443/wp-json/wp/v2/posts"],
+      ["an uppercase scheme", "HTTPS://evil.example.net/wp-json/wp/v2/posts"],
+      ["a mixed-case scheme", "Https://evil.example.net/wp-json/wp/v2/posts"],
+      ["a scheme without slashes", "https:evil.example.net/wp-json/wp/v2/posts"],
+    ])("should reject %s without calling fetch", async (_label, endpoint) => {
+      const before = client.stats.totalRequests;
+
+      await expect(client.request("PUT", endpoint, { title: "x" })).rejects.toThrow(WordPressAPIError);
+      await expect(client.get(endpoint)).rejects.toThrow(/configured site origin https:\/\/test\.example\.com/);
+
+      expect(mockFetch).not.toHaveBeenCalled();
+      expect(client.stats.totalRequests).toBe(before);
+    });
+
+    it("should send a same-origin absolute URL with an uppercase scheme to the site, not as a relative path", async () => {
+      await client.get("HTTPS://test.example.com/wp-json/seopress/v1/posts/1");
+
+      expect(mockFetch).toHaveBeenCalledTimes(1);
+      expect(mockFetch.mock.calls[0][0]).toBe("https://test.example.com/wp-json/seopress/v1/posts/1");
+    });
+
+    it("should reject an http:// downgrade of the site host when insecure HTTP is allowed", async () => {
+      const original = process.env.ALLOW_INSECURE_HTTP;
+      process.env.ALLOW_INSECURE_HTTP = "true";
+      try {
+        await expect(client.get("http://test.example.com/wp-json/wp/v2/posts")).rejects.toThrow(WordPressAPIError);
+        expect(mockFetch).not.toHaveBeenCalled();
+      } finally {
+        if (original === undefined) delete process.env.ALLOW_INSECURE_HTTP;
+        else process.env.ALLOW_INSECURE_HTTP = original;
+      }
+    });
+
+    it("should leave relative endpoints on the site's REST API", async () => {
+      await client.get("//evil.example.net/posts");
+
+      expect(mockFetch).toHaveBeenCalledTimes(1);
+      expect(mockFetch.mock.calls[0][0]).toBe("https://test.example.com/wp-json/wp/v2/evil.example.net/posts");
+    });
+  });
+
   describe("Request Options", () => {
     it("should set correct headers", async () => {
       await client.get("posts");
@@ -632,6 +688,63 @@ describe("WordPressClient", () => {
       } finally {
         delete process.env.WORDPRESS_AUTH_HEADER_FALLBACK;
       }
+    });
+
+    it("never follows a redirect with API-key auth, since fetch would forward X-API-Key", async () => {
+      const apiKeyClient = new WordPressClient({
+        baseUrl: "https://test.example.com",
+        auth: { method: "api-key", apiKey: "secret-key" },
+      });
+      mockFetch.mockResolvedValueOnce({
+        ok: false,
+        status: 302,
+        headers: { get: (name) => (name === "location" ? "https://elsewhere.example/wp-json/wp/v2/posts" : null) },
+      });
+
+      await expect(apiKeyClient.get("posts")).rejects.toMatchObject({ code: "REDIRECT_BLOCKED", statusCode: 302 });
+      expect(mockFetch).toHaveBeenCalledTimes(1);
+      expect(mockFetch.mock.calls[0][1].headers["X-API-Key"]).toBe("secret-key");
+      expect(mockFetch.mock.calls[0][1].redirect).toBe("manual");
+    });
+
+    it("never follows a redirect with cookie auth, since fetch would forward X-WP-Nonce", async () => {
+      const cookieClient = new WordPressClient({
+        baseUrl: "https://test.example.com",
+        auth: { method: "cookie", nonce: "nonce-123" },
+      });
+      await cookieClient.get("posts");
+      expect(mockFetch.mock.calls[0][1].headers["X-WP-Nonce"]).toBe("nonce-123");
+      expect(mockFetch.mock.calls[0][1].redirect).toBe("manual");
+    });
+
+    it("never follows a redirect when a caller passes a credential header in any case", async () => {
+      await client.request("GET", "posts", null, { headers: { "x-api-key": "caller-key" } });
+      expect(mockFetch.mock.calls[0][1].redirect).toBe("manual");
+    });
+
+    it("lets fetch follow redirects when only Authorization carries credentials", async () => {
+      await client.get("posts");
+      expect(mockFetch.mock.calls[0][1].redirect).toBeUndefined();
+    });
+
+    it("refuses redirects on the JWT token request so credentials are not resent", async () => {
+      const jwtClient = new WordPressClient({
+        baseUrl: "https://test.example.com",
+        auth: { method: "jwt", username: "testuser", password: "testpass", secret: "test-jwt-secret" },
+      });
+      mockFetch.mockResolvedValueOnce({
+        ok: true,
+        status: 200,
+        headers: new Map([["content-type", "application/json"]]),
+        json: vi.fn().mockResolvedValue({ token: "jwt-token-123" }),
+        text: vi.fn().mockResolvedValue('{"token": "jwt-token-123"}'),
+        arrayBuffer: vi.fn().mockResolvedValue(utf8Buf('{"token": "jwt-token-123"}')),
+      });
+
+      await jwtClient.authenticate();
+      const [url, options] = mockFetch.mock.calls[0];
+      expect(url).toBe("https://test.example.com/wp-json/jwt-auth/v1/token");
+      expect(options.redirect).toBe("error");
     });
 
     it("should handle custom headers", async () => {
