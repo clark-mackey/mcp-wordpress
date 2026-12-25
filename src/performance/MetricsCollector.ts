@@ -73,6 +73,8 @@ export class MetricsCollector {
   private activeRequests: Map<string, RequestMetadata> = new Map();
   private activeTools: Map<string, ToolExecutionContext> = new Map();
   private clientInstances: Map<string, unknown> = new Map();
+  /** Expected 4xx responses per site, which the client's own `failedRequests` includes. */
+  private clientErrorCounts: Map<string, number> = new Map();
   private cacheManagers: Map<string, unknown> = new Map();
   private logger = LoggerFactory.performance();
   private realTimeInterval?: NodeJS.Timeout | undefined;
@@ -234,7 +236,7 @@ export class MetricsCollector {
       errors: 0,
     };
 
-    const responseTimes: number[] = [];
+    let totalResponseTime = 0;
 
     for (const [_siteId, client] of this.clientInstances) {
       const stats = readClientStats(client);
@@ -244,16 +246,16 @@ export class MetricsCollector {
         aggregated.failedRequests += stats.failedRequests || 0;
         aggregated.rateLimitHits += stats.rateLimitHits || 0;
         aggregated.authFailures += stats.authFailures || 0;
+        aggregated.errors += stats.errors || 0;
 
-        if (stats.averageResponseTime) {
-          responseTimes.push(stats.averageResponseTime);
-        }
+        // The client averages over its successful requests only.
+        totalResponseTime += (stats.averageResponseTime || 0) * (stats.successfulRequests || 0);
       }
     }
 
     // Calculate overall average response time
-    if (responseTimes.length > 0) {
-      aggregated.averageResponseTime = responseTimes.reduce((sum, time) => sum + time, 0) / responseTimes.length;
+    if (aggregated.successfulRequests > 0) {
+      aggregated.averageResponseTime = totalResponseTime / aggregated.successfulRequests;
     }
 
     return aggregated;
@@ -321,7 +323,8 @@ export class MetricsCollector {
 
       const responseTime = metrics.client?.averageResponseTime || 0;
       const cacheHitRate = metrics.cache?.hitRate || 0;
-      const errorRate = metrics.client ? metrics.client.failedRequests / Math.max(metrics.client.totalRequests, 1) : 0;
+      const failures = (metrics.client?.failedRequests || 0) - (this.clientErrorCounts.get(siteId) || 0);
+      const errorRate = Math.max(failures, 0) / Math.max(metrics.client?.totalRequests || 0, 1);
       const requestCount = metrics.client?.totalRequests || 0;
 
       // Calculate performance score (lower is better for response time and error rate)
@@ -542,6 +545,7 @@ export class MetricsCollector {
         if (isClientErrorStatus((_error as { statusCode?: unknown } | null)?.statusCode)) {
           // Expected 4xx (not found, forbidden, invalid input): keep out of the server error rate.
           this.monitor.recordRequest(responseTime, false, undefined, { clientError: true });
+          this.clientErrorCounts.set(siteId, (this.clientErrorCounts.get(siteId) || 0) + 1);
         } else {
           this.monitor.recordRequest(responseTime, false);
         }

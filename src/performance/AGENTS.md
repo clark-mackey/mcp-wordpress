@@ -25,7 +25,8 @@ Layered, not duplicative:
 - `MetricsCollector.ts` — thin real-time collection hub wrapping a constructor-injected `PerformanceMonitor` instance;
   most methods delegate straight to `this.monitor.*`. Adds tool-execution tracking, request interception hooks, and
   system-metrics collection config. Per-client totals come from the client's `stats` getter (`WordPressClient` has no
-  `getStats()`), and an intercepted request may resolve to `null` (empty body).
+  `getStats()`), and an intercepted request may resolve to `null` (empty body). The client counts every 4xx in
+  `failedRequests`, so the site comparison's error rate subtracts the expected ones the interceptor saw.
 - `PerformanceAnalytics.ts` — trend analysis, anomaly detection, predictive insights, benchmark comparisons, built on
   top of both.
 - History (`PerformanceMonitor.recordSnapshot()` every `collectInterval`, `PerformanceAnalytics.addDataPoint()`) stores

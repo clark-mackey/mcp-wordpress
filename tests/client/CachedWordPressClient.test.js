@@ -299,7 +299,44 @@ describe("CachedWordPressClient", () => {
       try {
         await expect(cachedClient.getCurrentUser()).resolves.toEqual({ id: 1, name: "Test User" });
         await expect(cachedClient.getCurrentUser()).rejects.toThrow("401 Unauthorized");
-        expect(requestSpy).toHaveBeenCalledWith("GET", "users/me?context=edit");
+        expect(requestSpy).toHaveBeenCalledWith("GET", "users/me?context=edit", null, {});
+      } finally {
+        requestSpy.mockRestore();
+      }
+    });
+
+    it("sends getCurrentUser through request(), so the performance monitor sees a rejected login", async () => {
+      const ownRequest = vi.spyOn(cachedClient, "request").mockRejectedValueOnce(new Error("401 Unauthorized"));
+
+      await expect(cachedClient.getCurrentUser()).rejects.toThrow("401 Unauthorized");
+      expect(ownRequest).toHaveBeenCalledTimes(1);
+    });
+
+    it.each([
+      ["users/me"],
+      ["/users/me/"],
+      ["users/me?context=edit"],
+      ["https://test-site.com/wp-json/wp/v2/users/me?context=edit"],
+    ])("does not cache the current user requested as %s", async (endpoint) => {
+      const requestSpy = vi
+        .spyOn(WordPressClient.prototype, "request")
+        .mockResolvedValueOnce({ id: 1 })
+        .mockRejectedValueOnce(new Error("401 Unauthorized"));
+
+      try {
+        await expect(cachedClient.request("GET", endpoint)).resolves.toEqual({ id: 1 });
+        await expect(cachedClient.request("GET", endpoint)).rejects.toThrow("401 Unauthorized");
+      } finally {
+        requestSpy.mockRestore();
+      }
+    });
+
+    it("keeps query params on an uncached current-user request", async () => {
+      const requestSpy = vi.spyOn(WordPressClient.prototype, "request").mockResolvedValueOnce({ id: 1 });
+
+      try {
+        await cachedClient.request("GET", "users/me", null, { params: { context: "edit" } });
+        expect(requestSpy).toHaveBeenCalledWith("GET", "users/me?context=edit", null, {});
       } finally {
         requestSpy.mockRestore();
       }

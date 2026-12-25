@@ -170,7 +170,7 @@ The system automatically invalidates related cache entries when content changes:
 
 **User Operations:**
 
-- **Update User** → Clears user cache, current user cache
+- **Update User** → Clears user cache
 - **User Role Changes** → Clears capability-dependent caches
 
 ### **Manual Invalidation**

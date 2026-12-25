@@ -24,6 +24,8 @@ WordPress terms have no trash, so the client's default `force=false` is always r
 **Post trash and dates**: a delete without `force` is answered with the trashed post (`status: "trash"`, no `deleted`
 key), which is success. A post `date` without a UTC offset is the site's local time and is sent to WordPress as written
 (missing time or seconds filled in), never converted through this machine's timezone; one with an offset is sent as UTC.
+Any other date without an offset (`2026-01-15 9:00`, `January 15, 2026`) is rejected. A delete answered with an empty
+body (`null`) is also success.
 
 **Registration contract**: each exported class (`src/tools/index.ts`) must implement
 `getTools(): { name, description, inputSchema, handler }[]`. `ToolRegistry.registerAllTools()` instantiates every class

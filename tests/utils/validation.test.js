@@ -648,6 +648,23 @@ describe("validation utilities", () => {
         expect(dateFor("2026-01-15T09:00:00+02:00")).toBe("2026-01-15T07:00:00.000Z");
       });
 
+      it.each([["2026-01-15 9:00Z"], ["2026-01-15 09:00 UTC"], ["Thu, 15 Jan 2026 09:00:00 GMT"]])(
+        "accepts %s, which names its offset",
+        (input) => {
+          process.env.TZ = "America/New_York";
+          expect(dateFor(input)).toBe("2026-01-15T09:00:00.000Z");
+        },
+      );
+
+      // These parse, but only in this machine's timezone, so the post would go out at the wrong hour.
+      it.each([["2026-01-15 9:00"], ["January 15, 2026 9:00"], ["January 15, 2026"], ["9:00 12-01-2026"]])(
+        "rejects %s, which has no offset and is not ISO 8601",
+        (input) => {
+          process.env.TZ = "America/New_York";
+          expect(() => dateFor(input)).toThrow(/Invalid date format/);
+        },
+      );
+
       it.each([["2026-13-01T09:00:00"], ["2026-01-15T25:00:00"], ["not a date"]])("rejects %s", (input) => {
         expect(() => dateFor(input)).toThrow(/Invalid date format/);
       });

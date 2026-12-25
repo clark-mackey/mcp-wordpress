@@ -108,6 +108,9 @@ export function validatePaginationParams(params: { page?: unknown; per_page?: un
 /** An ISO 8601 date with no UTC offset: date, then optional HH:mm, then optional seconds. */
 const OFFSET_FREE_ISO_DATE = /^(\d{4}-\d{2}-\d{2})(?:([Tt ]\d{2}:\d{2})(:\d{2}(?:\.\d+)?)?)?$/;
 
+/** A time followed by an explicit UTC offset at the end of the date. */
+const TIME_WITH_OFFSET = /\d{1,2}:\d{2}(?::\d{2}(?:\.\d+)?)?\s*(?:Z|GMT|UTC|[+-]\d{2}:?\d{2})$/i;
+
 /**
  * Formats a post date for WordPress, which reads a date without an offset as the site's local time.
  * Such a date must not go through Date#toISOString(), which would read it in this machine's timezone.
@@ -125,6 +128,10 @@ function formatPostDate(input: string): string {
     return `${day}${time}${seconds}`;
   }
 
+  // Any other form without an offset would be read in this machine's timezone.
+  if (!TIME_WITH_OFFSET.test(input)) {
+    throw new Error("Invalid date");
+  }
   return date.toISOString();
 }
 

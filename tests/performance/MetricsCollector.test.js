@@ -307,9 +307,38 @@ describe("MetricsCollector", () => {
         totalRequests: 15,
         successfulRequests: 13,
         failedRequests: 2,
-        averageResponseTime: 200,
       });
+      // Weighted by successful requests: (8 * 100 + 5 * 300) / 13
+      expect(collector.getAggregatedClientStats().averageResponseTime).toBeCloseTo(2300 / 13);
       expect(collector.compareSitePerformance().comparison.site1).toMatchObject({ requestCount: 10, errorRate: 0.2 });
+    });
+
+    it("adds up client errors", () => {
+      collector.registerClient("site1", { stats: { totalRequests: 3, failedRequests: 1, errors: 1 } });
+      collector.registerClient("site2", { stats: { totalRequests: 4, failedRequests: 2, errors: 2 } });
+
+      expect(collector.getAggregatedClientStats()).toMatchObject({ failedRequests: 3, errors: 3 });
+    });
+
+    it.each([
+      [404, 0],
+      [401, 1],
+      [500, 1],
+    ])("compares sites with a %i response giving an error rate of %i", async (statusCode, errorRate) => {
+      const stats = { totalRequests: 0, successfulRequests: 0, failedRequests: 0, averageResponseTime: 0 };
+      const client = {
+        stats,
+        request: vi.fn().mockImplementation(async () => {
+          stats.totalRequests++;
+          stats.failedRequests++;
+          throw Object.assign(new Error("request failed"), { statusCode });
+        }),
+      };
+      collector.registerClient("site1", client);
+
+      await expect(client.request("GET", "posts/999")).rejects.toThrow("request failed");
+
+      expect(collector.compareSitePerformance().comparison.site1).toMatchObject({ requestCount: 1, errorRate });
     });
 
     it("should handle missing site", () => {

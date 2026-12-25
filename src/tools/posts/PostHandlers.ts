@@ -447,14 +447,15 @@ export async function handleDeletePost(
     const result = await client.deletePost(postId, params.force);
 
     // Without force, WordPress answers with the trashed post itself, which has no `deleted` key.
-    const responsePost = result as unknown as WordPressPost;
-    const trashedPost = !params.force && responsePost.status === "trash" ? responsePost : undefined;
+    // The client resolves a successful empty body to null.
+    const responsePost = result as unknown as WordPressPost | null;
+    const trashedPost = !params.force && responsePost?.status === "trash" ? responsePost : undefined;
 
-    if (result.deleted || trashedPost) {
+    if (result === null || result.deleted || trashedPost) {
       const action = params.force ? "permanently deleted" : "moved to trash";
       let response = `✅ **Post ${action} successfully**\n\n`;
 
-      const post = result.previous ?? trashedPost;
+      const post = result?.previous ?? trashedPost;
       if (post) {
         response += `**Title**: ${displayTitle(post.title.rendered)}\n`;
         response += `**ID**: ${post.id}\n`;
