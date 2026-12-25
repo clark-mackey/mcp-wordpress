@@ -387,6 +387,9 @@ function isValidUrl(url: string, safeProtocols: Set<string>): boolean {
   url = url.trim();
   if (!url) return false;
 
+  // Browsers drop line breaks inside a URL and control characters around it, which can rebuild a blocked protocol
+  if (/\p{Cc}/u.test(url)) return false;
+
   // Allow relative URLs
   if (url.startsWith("/") || url.startsWith("./") || url.startsWith("../")) {
     return true;

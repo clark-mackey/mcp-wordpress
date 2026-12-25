@@ -113,6 +113,21 @@ describe("Enhanced HTML Sanitization Security Tests", () => {
       expect(result).not.toContain("data:");
     });
 
+    test.each([
+      ["line feed", "java\nscript:alert(1)"],
+      ["carriage return", "java\rscript:alert(1)"],
+      ["CRLF", "java\r\nscript:alert(1)"],
+      ["line feed before the colon", "javascript\n:alert(1)"],
+      ["leading control character", "\u0001javascript:alert(1)"],
+    ])("should remove a javascript: protocol hidden by a %s", (_name, url) => {
+      expect(sanitizeHtml(`<a href="${url}">Link</a>`)).toBe("<a>Link</a>");
+    });
+
+    test("should keep a safe URL surrounded by line breaks", () => {
+      const result = sanitizeHtml('<a href="\nhttps://example.com/\n">Link</a>');
+      expect(result).toContain("https://example.com/");
+    });
+
     test("should handle protocols with whitespace", () => {
       const malicious = '<a href="javascript : alert(1)">Link</a>';
       const result = sanitizeHtml(malicious);
