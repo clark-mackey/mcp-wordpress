@@ -16,7 +16,7 @@ import { WordPressClient } from "@/client/api.js";
 import { WordPressAPIError } from "@/types/client.js";
 import { preserveToolError } from "@/utils/error.js";
 import { parseId } from "../params.js";
-import { assertNotPageCached, NO_CACHE, pluginRestUrl, readFresh } from "../pluginRest.js";
+import { assertNotPageCached, NO_CACHE, pluginRestUrl, readFresh, uncachedUrl } from "../pluginRest.js";
 
 type Params = Record<string, unknown>;
 type Stored = Record<string, string>;
@@ -160,7 +160,8 @@ function throwSEOPressError(prefix: string, error: unknown): never {
       `${prefix}: the SEOPress REST route was not found. Is SEOPress active, and recent enough for this feature?`,
     );
   }
-  if (error instanceof WordPressAPIError && (error.statusCode === 401 || error.statusCode === 403)) {
+  // Hosts that strip the login header can answer 403 rest_not_logged_in: a refused login, not a role problem.
+  if (error instanceof WordPressAPIError && error.statusCode === 403 && error.code !== "rest_not_logged_in") {
     throw new Error(
       `${prefix}: not permitted (${error.message}). The item may not exist, the account may not be able to edit ` +
         `it, SEOPress settings may block this account's role, or a site access policy may block this route.`,
@@ -386,11 +387,16 @@ export async function handleUpdateSocial(client: WordPressClient, params: Params
         });
         continue;
       }
-      // A plain Error keeps a missing media item from being reported as a missing SEOPress route.
       const media = await client.getMediaItem(mediaId).catch((error: unknown) => {
-        throw new Error(
-          `Media item ${mediaId} could not be read: ${error instanceof Error ? error.message : String(error)}`,
-        );
+        const prefix = `Media item ${mediaId} could not be read`;
+        // A plain Error keeps a missing or forbidden media item from being explained as a SEOPress problem.
+        if (
+          error instanceof WordPressAPIError &&
+          (error.statusCode === 404 || (error.statusCode === 403 && error.code !== "rest_not_logged_in"))
+        ) {
+          throw new Error(`${prefix}: ${error.message}`);
+        }
+        preserveToolError(prefix, error);
       });
       if (!media.mime_type?.startsWith("image/")) {
         throw new Error(`Media item ${mediaId} is not an image (${media.mime_type ?? "unknown type"}).`);
@@ -573,7 +579,7 @@ export async function handleListIssues(client: WordPressClient, params: Params):
     for (const base of bases) {
       for (let page = 1; found.length < maxItems; page++) {
         const endpoint = `${base}?status=${encodeURIComponent(status)}&per_page=100&page=${page}&context=edit&_fields=id,title,link,meta`;
-        const response = await client.requestWithMetadata<ListedItem[]>("GET", endpoint, null, NO_CACHE);
+        const response = await client.requestWithMetadata<ListedItem[]>("GET", uncachedUrl(endpoint), null, NO_CACHE);
         assertNotPageCached(response.headers, endpoint);
         const items = Array.isArray(response.data) ? response.data : [];
         for (const item of items) {

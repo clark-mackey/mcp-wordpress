@@ -61,6 +61,9 @@ for the same reason — a plain `throw new Error(...)` silently discards this me
 `GET users/me`, which `request()` always sends to WordPress because the auth tools use it to check that the login still
 works; `getCurrentUser()` must go through `this.request()`, not `super`, or the performance monitor misses it),
 `SEOWordPressClient` (Yoast/RankMath metadata), `MockWordPressClient` (tests/CI, no live WP backend).
+**Subclasses**: `CachedWordPressClient` (transparent GET caching + write-invalidation via `src/cache/`),
+`SEOWordPressClient` (Yoast/RankMath/SEOPress metadata; Yoast's `yoast_head_json` sits beside `meta` in the REST
+response, so read content through `metaOf()`), `MockWordPressClient` (tests/CI, no live WP backend).
 
 ## Work Guidance
 

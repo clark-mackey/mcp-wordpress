@@ -208,7 +208,8 @@ export class SEOWordPressClient extends WordPressClient {
   private async detectSEOPlugins(): Promise<void> {
     try {
       // Get list of installed plugins
-      const plugins = await this.get("/wp/v2/plugins");
+      // Relative endpoints are already prefixed with /wp-json/wp/v2.
+      const plugins = await this.get("plugins");
 
       if (!Array.isArray(plugins)) {
         this.logger.debug("Could not retrieve plugins list");
@@ -528,10 +529,19 @@ export class SEOWordPressClient extends WordPressClient {
   }
 
   /**
+   * Post meta plus Yoast's data: the REST response has yoast_head_json beside `meta`, not inside it.
+   */
+  private static metaOf(content: WordPressPost | WordPressPage): Record<string, unknown> {
+    const meta = (Array.isArray(content.meta) ? {} : content.meta || {}) as Record<string, unknown>;
+    const { yoast_head_json: yoastHead } = content as { yoast_head_json?: unknown };
+    return yoastHead ? { ...meta, yoast_head_json: yoastHead } : meta;
+  }
+
+  /**
    * Extract SEO metadata from WordPress post/page object
    */
   private extractSEOMetadata(content: WordPressPost | WordPressPage): SEOMetadata {
-    const meta = (Array.isArray(content.meta) ? {} : content.meta || {}) as Record<string, unknown>;
+    const meta = SEOWordPressClient.metaOf(content);
     const fields = this.pluginFields[this.detectedPlugin];
 
     // Extract basic metadata with plugin-specific field handling
@@ -596,7 +606,7 @@ export class SEOWordPressClient extends WordPressClient {
    * Extract schema markup from post meta
    */
   private extractSchemaMarkup(content: WordPressPost | WordPressPage): SchemaMarkup | undefined {
-    const meta = (Array.isArray(content.meta) ? {} : content.meta || {}) as Record<string, unknown>;
+    const meta = SEOWordPressClient.metaOf(content);
     const fields = this.pluginFields[this.detectedPlugin];
 
     const schemaData = this.getPluginSchemaData(meta, fields);
@@ -774,6 +784,7 @@ export class SEOWordPressClient extends WordPressClient {
         for (const post of testPosts) {
           try {
             const seoData = await this.getSEOMetadata(post.id);
+            result.canReadMetadata = true;
             if (seoData.title || seoData.description) {
               postsWithSEO++;
             }
@@ -783,7 +794,6 @@ export class SEOWordPressClient extends WordPressClient {
         }
 
         result.samplePostsWithSEO = postsWithSEO;
-        result.canReadMetadata = true;
       }
 
       // Write access is deliberately not tested: the old check edited the newest published
@@ -835,7 +845,7 @@ export class SEOWordPressClient extends WordPressClient {
    * Check if content has plugin-specific SEO data
    */
   private hasPluginData(content: WordPressPost | WordPressPage): boolean {
-    const meta = (Array.isArray(content.meta) ? {} : content.meta || {}) as Record<string, unknown>;
+    const meta = SEOWordPressClient.metaOf(content);
 
     switch (this.detectedPlugin) {
       case "yoast":
@@ -857,7 +867,7 @@ export class SEOWordPressClient extends WordPressClient {
    * Get raw plugin data for debugging purposes
    */
   private getRawPluginData(content: WordPressPost | WordPressPage): Record<string, unknown> {
-    const meta = (Array.isArray(content.meta) ? {} : content.meta || {}) as Record<string, unknown>;
+    const meta = SEOWordPressClient.metaOf(content);
 
     // Return the raw plugin-specific data based on detected plugin
     switch (this.detectedPlugin) {

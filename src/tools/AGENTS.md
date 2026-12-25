@@ -74,8 +74,11 @@ built with `pluginRestUrl()` (`src/tools/pluginRest.ts`), because relative endpo
 Writes are verified by reading back through `client.requestWithMetadata()`, which bypasses the GET cache, and a mismatch
 is a tool error — these plugin routes report success even when they store nothing or a sanitized value. Some page caches
 (LiteSpeed Cache) store plugin REST responses to Application Password requests as anonymous, so reads send `NO_CACHE`
-headers and a response with a cache-hit header (`x-litespeed-cache`, `x-cache`, `cf-cache-status`) is an error, never
-data (`assertNotPageCached`). Absolute URLs keep their query string.
+headers, `readFresh()` (or `uncachedUrl()` when the response headers are needed) adds a unique `_nocache` query value to
+each URL, and a response with a cache-hit header (`x-litespeed-cache`, `x-cache`, `cf-cache-status`) is an error, never
+data (`assertNotPageCached`). Absolute URLs keep their query string. Only a 403 is explained as a role or plugin
+permission problem; a 401, or a 403 with code `rest_not_logged_in`, is a refused login and passes through
+`preserveToolError()`.
 
 **SEOPress** (`seopress/`): per-item tools use the `/seopress/v1/posts/{id}/*` field routes (they work on SEOPress
 releases that do not expose its meta in `/wp/v2`); robots/redirect checkboxes read back as `"yes"`/`true`, and fields
@@ -87,9 +90,10 @@ credentials (indexing, license, analytics, Pro) and the `/tools` export/import/r
 — the log, 404, settings, plugin, import, and export routes hold visitor IPs or the log feed token, and redirects are
 disabled, never deleted. Create and update rebuild the whole redirect, so update sends every field of the current one;
 only plain URL redirects (match `url`, action `url`) are written. Writes refuse a source another redirect handles
-(case-insensitive, trailing slash ignored) and loops, then read the redirect back by ID. The create route answers with a
-list page, so the new redirect is the one whose ID exceeds the newest ID read before creating.
-`wp_redirection_check_redirect` uses global `fetch` without credentials (`redirect: "manual"`), never the client.
+(case-insensitive, trailing slash ignored) and loops, then read the redirect back by ID (a title matches as sent, or
+once the stored HTML entities are decoded). The create route answers with a list page, so the new redirect is the one
+whose ID exceeds the newest ID read before creating. `wp_redirection_check_redirect` uses global `fetch` without
+credentials (`redirect: "manual"`), never the client.
 
 **Rendered fields are HTML**: WordPress returns `title.rendered`, `excerpt.rendered` and `caption.rendered`
 entity-encoded (`Q&#038;A`); excerpts and captions come wrapped in `<p>`, titles can contain inline markup. The post,

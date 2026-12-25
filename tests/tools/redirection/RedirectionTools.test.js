@@ -145,7 +145,9 @@ describe("RedirectionTools", () => {
 
       expect(client.requestWithMetadata).toHaveBeenCalledWith(
         "GET",
-        `${API}redirect?page=0&per_page=10&filterBy%5Burl%5D=old&filterBy%5Bstatus%5D=enabled`,
+        expect.stringContaining(
+          `${API}redirect?page=0&per_page=10&filterBy%5Burl%5D=old&filterBy%5Bstatus%5D=enabled&_nocache=`,
+        ),
         null,
         { headers: { "Cache-Control": "no-cache", Pragma: "no-cache" } },
       );
@@ -161,7 +163,7 @@ describe("RedirectionTools", () => {
 
     it("sends whole page numbers", async () => {
       await run("wp_redirection_list_redirects", { page: 1.5, per_page: 7.5 });
-      expect(client.requestWithMetadata.mock.calls[0][1]).toBe(`${API}redirect?page=0&per_page=7`);
+      expect(client.requestWithMetadata.mock.calls[0][1]).toContain(`${API}redirect?page=0&per_page=7&`);
     });
 
     it("refuses a page-cached response", async () => {
@@ -174,6 +176,24 @@ describe("RedirectionTools", () => {
       await expect(run("wp_redirection_list_redirects", {})).rejects.toThrow(/Is the Redirection plugin active/);
       client.requestWithMetadata.mockRejectedValueOnce(new WordPressAPIError("Forbidden", 403));
       await expect(run("wp_redirection_list_redirects", {})).rejects.toThrow(/redirection_role/);
+    });
+
+    it("reports a refused login as such, not as a role problem", async () => {
+      client.requestWithMetadata.mockRejectedValueOnce(new WordPressAPIError("Invalid application password", 401));
+      const error = await run("wp_redirection_list_redirects", {}).catch((caught) => caught);
+      expect(error).toBeInstanceOf(WordPressAPIError);
+      expect(error.statusCode).toBe(401);
+      expect(error.message).toBe("Failed to list Redirection redirects: Invalid application password");
+    });
+
+    it("reports a 403 rest_not_logged_in as a refused login", async () => {
+      client.requestWithMetadata.mockRejectedValueOnce(
+        new WordPressAPIError("You are not logged in", 403, "rest_not_logged_in"),
+      );
+      const error = await run("wp_redirection_list_redirects", {}).catch((caught) => caught);
+      expect(error).toBeInstanceOf(WordPressAPIError);
+      expect(error.code).toBe("rest_not_logged_in");
+      expect(error.message).toBe("Failed to list Redirection redirects: You are not logged in");
     });
   });
 
@@ -281,6 +301,44 @@ describe("RedirectionTools", () => {
     it("notes when the group needs exported server rules", async () => {
       const result = await run("wp_redirection_create_redirect", { source: "/x/", target: "/y/", group_id: 4 });
       expect(result).toContain("Apache: takes effect only after its server rules are exported");
+    });
+  });
+
+  describe("titles stored with HTML entities", () => {
+    beforeEach(() => {
+      state.alterOnSave = (item) => ({
+        ...item,
+        title: item.title && item.title.replace(/&(?!gt;|amp;)/g, "&amp;").replace(/>/g, "&gt;"),
+      });
+    });
+
+    it("accepts them when creating", async () => {
+      await expect(
+        run("wp_redirection_create_redirect", { source: "/x/", target: "/y/", title: "Q&A: /x -> /y" }),
+      ).resolves.toContain("Redirect 20 created and verified");
+    });
+
+    it("accepts them when updating, including a kept title", async () => {
+      await expect(run("wp_redirection_update_redirect", { id: 3, title: "a -> b" })).resolves.toContain(
+        "Redirect 3 updated and verified",
+      );
+      await expect(run("wp_redirection_update_redirect", { id: 3, target: "/team/" })).resolves.toContain(
+        "Redirect 3 updated and verified",
+      );
+    });
+
+    it("fails when a literal entity in the requested title was stored decoded", async () => {
+      state.alterOnSave = (item) => ({ ...item, title: "Q&A" });
+      await expect(run("wp_redirection_update_redirect", { id: 3, title: "Q&amp;A" })).rejects.toThrow(
+        /- title: sent "Q&amp;A", stored "Q&A"/,
+      );
+    });
+
+    it("still fails when the title text differs", async () => {
+      state.alterOnSave = (item) => ({ ...item, title: "a -&gt; c" });
+      await expect(run("wp_redirection_update_redirect", { id: 3, title: "a -> b" })).rejects.toThrow(
+        /- title: sent "a -> b", stored "a -&gt; c"/,
+      );
     });
   });
 
