@@ -75,7 +75,9 @@ export const AUTH_FALLBACK_HEADER = "X-MCP-WP-Auth";
  */
 export const isAbsoluteHttpUrl = (endpoint: string): boolean => /^https?:/i.test(endpoint);
 /** Credential headers fetch would forward on a cross-origin redirect (it strips only Authorization). */
-const REDIRECT_UNSAFE_AUTH_HEADERS = new Set([AUTH_FALLBACK_HEADER, "X-API-Key", "X-WP-Nonce"].map((h) => h.toLowerCase()));
+const REDIRECT_UNSAFE_AUTH_HEADERS = new Set(
+  [AUTH_FALLBACK_HEADER, "X-API-Key", "X-WP-Nonce"].map((h) => h.toLowerCase()),
+);
 
 /**
  * WordPress REST API Client
@@ -643,7 +645,9 @@ export class WordPressClient implements IWordPressClient {
     // and callers may pass their own via options.headers).
     // ponytail: refuses same-origin redirects too; following same-origin hops manually is the upgrade
     // if a host's trailing-slash or canonical redirect ever breaks API-key or cookie auth.
-    const blockRedirects = Object.keys(baseHeaders).some((name) => REDIRECT_UNSAFE_AUTH_HEADERS.has(name.toLowerCase()));
+    const blockRedirects = Object.keys(baseHeaders).some((name) =>
+      REDIRECT_UNSAFE_AUTH_HEADERS.has(name.toLowerCase()),
+    );
 
     const requestTimeout = options.timeout || this.timeout;
     const configuredRetries =
@@ -754,8 +758,10 @@ export class WordPressClient implements IWordPressClient {
     if (lastError instanceof WordPressAPIError) {
       throw lastError;
     }
+    // fetch reports every network failure as "fetch failed" and keeps the useful code (e.g. ECONNREFUSED) in `cause`.
+    const causeCode = (lastError.cause as { code?: string } | undefined)?.code;
     throw new WordPressAPIError(
-      `Request failed after ${attemptsMade} attempt${attemptsMade === 1 ? "" : "s"}: ${lastError.message}`,
+      `Request failed after ${attemptsMade} attempt${attemptsMade === 1 ? "" : "s"}: ${lastError.message}${causeCode ? ` (${causeCode})` : ""}`,
     );
   }
 
@@ -864,7 +870,8 @@ export class WordPressClient implements IWordPressClient {
       }
       errorBody = errorData.data;
     } catch {
-      errorMessage = errorText || `HTTP ${response.status}: ${response.statusText}`;
+      // Not JSON, usually a firewall or proxy page: the start identifies it, the rest is markup.
+      errorMessage = errorText.slice(0, 500) || `HTTP ${response.status}: ${response.statusText}`;
     }
 
     if (response.status === 429) {
@@ -989,7 +996,7 @@ export class WordPressClient implements IWordPressClient {
       return { data: result as T, ...meta };
     } catch (parseError) {
       if (endpoint.includes("users/me") || endpoint.includes("jwt-auth")) {
-        throw new WordPressAPIError(`Invalid JSON response: ${(parseError as Error).message}`);
+        throw new WordPressAPIError(`Invalid JSON response: ${(parseError as Error).message}`, response.status);
       }
       this._stats.successfulRequests++;
       const duration = timer.end();

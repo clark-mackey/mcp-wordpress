@@ -27,12 +27,15 @@ vi.mock("@/client/api.js", async () => {
 describe("AuthTools", () => {
   let authTools;
   let mockClient;
+  let fetchUser;
 
   beforeEach(() => {
-    // Mock WordPressClient with all required methods
+    // Both auth checks read the user with the uncached requestWithMetadata(); getCurrentUser() may be cached
+    fetchUser = vi.fn();
     mockClient = {
       ping: vi.fn(),
       getCurrentUser: vi.fn(),
+      requestWithMetadata: vi.fn(async () => ({ data: await fetchUser(), status: 200, headers: {} })),
       isAuthenticated: true,
       config: {
         baseUrl: "https://example.com",
@@ -121,8 +124,7 @@ describe("AuthTools", () => {
   describe("handleTestAuth", () => {
     it("should successfully test authentication with valid client", async () => {
       // Mock successful authentication
-      mockClient.ping.mockResolvedValue(true);
-      mockClient.getCurrentUser.mockResolvedValue({
+      fetchUser.mockResolvedValue({
         name: "Test User",
         slug: "testuser",
         roles: ["administrator", "editor"],
@@ -138,24 +140,52 @@ describe("AuthTools", () => {
       expect(result.content).toContain("Roles:** administrator, editor");
       expect(result.content).toContain("Your WordPress connection is working properly.");
 
-      expect(mockClient.ping).toHaveBeenCalledTimes(1);
-      expect(mockClient.getCurrentUser).toHaveBeenCalledTimes(1);
+      expect(mockClient.requestWithMetadata).toHaveBeenCalledTimes(1);
+      expect(mockClient.requestWithMetadata).toHaveBeenCalledWith("GET", "users/me?context=edit");
     });
 
-    it("should handle ping failures gracefully", async () => {
-      // Mock ping failure
-      mockClient.ping.mockRejectedValue(new Error("Connection failed"));
+    it("reports a revoked login even when ping and the user record are still cached", async () => {
+      mockClient.ping.mockResolvedValue(true);
+      mockClient.getCurrentUser.mockResolvedValue({ name: "Test User", slug: "testuser" });
+      fetchUser.mockRejectedValue(new WordPressAPIError("The password is incorrect", 401, "incorrect_password"));
 
       await expect(authTools.handleTestAuth(mockClient, {})).rejects.toThrow(
-        "Authentication test failed: Connection failed",
+        "Authentication test failed: The password is incorrect",
       );
+    });
 
-      expect(mockClient.ping).toHaveBeenCalledTimes(1);
-      expect(mockClient.getCurrentUser).not.toHaveBeenCalled();
+    it("reports a slow failing site's own answer instead of a timeout", async () => {
+      vi.useFakeTimers();
+      try {
+        // Each call takes 6s including retries, so a second call would hit the 10s limit
+        const slowFailure = () =>
+          new Promise((_, reject) => {
+            setTimeout(() => reject(new WordPressAPIError("Down for maintenance", 503)), 6_000);
+          });
+        mockClient.ping.mockImplementation(() => slowFailure().catch(() => false));
+        mockClient.getCurrentUser.mockImplementation(slowFailure);
+        fetchUser.mockImplementation(slowFailure);
+
+        const assertion = expect(authTools.handleTestAuth(mockClient, {})).rejects.toThrow(
+          "Authentication test failed: Down for maintenance",
+        );
+        await vi.advanceTimersByTimeAsync(12_000);
+        await assertion;
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+
+    it("should handle connection failures gracefully", async () => {
+      fetchUser.mockRejectedValue(new Error("Connection failed"));
+
+      await expect(authTools.handleTestAuth(mockClient, {})).rejects.toThrow(
+        "Authentication test failed: Site unreachable: https://example.com (Connection failed)",
+      );
     });
 
     it("preserves statusCode/code from a typed client error instead of discarding them", async () => {
-      mockClient.ping.mockRejectedValue(new WordPressAPIError("Not logged in", 401, "authentication_failed"));
+      fetchUser.mockRejectedValue(new WordPressAPIError("Not logged in", 401, "authentication_failed"));
 
       const error = await authTools.handleTestAuth(mockClient, {}).catch((e) => e);
 
@@ -164,12 +194,8 @@ describe("AuthTools", () => {
       expect(error.code).toBe("authentication_failed");
     });
 
-    it("reports a refused login, not an unreachable site, when ping returns false on a 401", async () => {
-      // Real ping() never throws — it returns false on any failure, including a 401
-      mockClient.ping.mockResolvedValue(false);
-      mockClient.getCurrentUser.mockRejectedValue(
-        new WordPressAPIError("The password is incorrect", 401, "incorrect_password"),
-      );
+    it("reports a refused login, not an unreachable site, on a 401", async () => {
+      fetchUser.mockRejectedValue(new WordPressAPIError("The password is incorrect", 401, "incorrect_password"));
 
       const error = await authTools.handleTestAuth(mockClient, {}).catch((e) => e);
 
@@ -179,93 +205,34 @@ describe("AuthTools", () => {
       expect(error.message).toBe("Authentication test failed: The password is incorrect");
     });
 
-    it("reports an unreachable site with the cause when ping returns false on a network error", async () => {
-      mockClient.ping.mockResolvedValue(false);
-      mockClient.getCurrentUser.mockRejectedValue(
-        new WordPressAPIError("Request failed after 3 attempts: getaddrinfo ENOTFOUND example.com"),
-      );
+    it("reports an unreachable site with the cause on a network error", async () => {
+      fetchUser.mockRejectedValue(new WordPressAPIError("Request failed after 1 attempt: fetch failed (ECONNREFUSED)"));
 
       await expect(authTools.handleTestAuth(mockClient, {})).rejects.toThrow(
         "Authentication test failed: Site unreachable: https://example.com " +
-          "(Request failed after 3 attempts: getaddrinfo ENOTFOUND example.com)",
-      );
-    });
-
-    it("does not report success when ping returns false but a user record (possibly cached) comes back", async () => {
-      mockClient.ping.mockResolvedValue(false);
-      mockClient.getCurrentUser.mockResolvedValue({ name: "Test User", slug: "testuser" });
-
-      await expect(authTools.handleTestAuth(mockClient, {})).rejects.toThrow(
-        "Authentication test failed: Site unreachable: https://example.com",
+          "(Request failed after 1 attempt: fetch failed (ECONNREFUSED))",
       );
     });
 
     it("should time out after 10 seconds and not hang indefinitely", async () => {
       vi.useFakeTimers();
       try {
-        // Simulate an unreachable site: ping never resolves
-        mockClient.ping.mockImplementation(() => new Promise(() => {}));
+        // Simulate an unreachable site: the request never resolves
+        fetchUser.mockImplementation(() => new Promise(() => {}));
 
         const authPromise = authTools.handleTestAuth(mockClient, {});
         vi.advanceTimersByTime(10_000);
 
         await expect(authPromise).rejects.toThrow("Authentication test failed: Connection timed out after 10s");
 
-        expect(mockClient.ping).toHaveBeenCalledTimes(1);
-        expect(mockClient.getCurrentUser).not.toHaveBeenCalled();
+        expect(mockClient.requestWithMetadata).toHaveBeenCalledTimes(1);
       } finally {
         vi.useRealTimers();
       }
-    });
-
-    it("should not call getCurrentUser if ping resolves after the timeout already fired", async () => {
-      vi.useFakeTimers();
-      try {
-        let resolvePing;
-        mockClient.ping.mockImplementation(
-          () =>
-            new Promise((resolve) => {
-              resolvePing = resolve;
-            }),
-        );
-
-        const authPromise = authTools.handleTestAuth(mockClient, {});
-        // Attach a handler immediately so the eventual rejection isn't
-        // reported as unhandled while timers/microtasks advance below.
-        const assertion = expect(authPromise).rejects.toThrow(
-          "Authentication test failed: Connection timed out after 10s",
-        );
-
-        vi.advanceTimersByTime(10_000);
-        await assertion;
-
-        // ping() finally resolves, but only after the race already settled
-        resolvePing(true);
-        await Promise.resolve();
-        await Promise.resolve();
-
-        expect(mockClient.getCurrentUser).not.toHaveBeenCalled();
-      } finally {
-        vi.useRealTimers();
-      }
-    });
-
-    it("should handle getCurrentUser failures after successful ping", async () => {
-      // Mock successful ping but failed user fetch
-      mockClient.ping.mockResolvedValue(true);
-      mockClient.getCurrentUser.mockRejectedValue(new Error("User fetch failed"));
-
-      await expect(authTools.handleTestAuth(mockClient, {})).rejects.toThrow(
-        "Authentication test failed: User fetch failed",
-      );
-
-      expect(mockClient.ping).toHaveBeenCalledTimes(1);
-      expect(mockClient.getCurrentUser).toHaveBeenCalledTimes(1);
     });
 
     it("should handle user with no roles", async () => {
-      mockClient.ping.mockResolvedValue(true);
-      mockClient.getCurrentUser.mockResolvedValue({
+      fetchUser.mockResolvedValue({
         name: "Basic User",
         slug: "basicuser",
         roles: null,
@@ -277,8 +244,7 @@ describe("AuthTools", () => {
     });
 
     it("should handle user with empty roles array", async () => {
-      mockClient.ping.mockResolvedValue(true);
-      mockClient.getCurrentUser.mockResolvedValue({
+      fetchUser.mockResolvedValue({
         name: "Basic User",
         slug: "basicuser",
         roles: [],
@@ -294,8 +260,7 @@ describe("AuthTools", () => {
       // visible in the tool output.
       function withLoadInfo(info) {
         vi.spyOn(ServerConfiguration, "getInstance").mockReturnValue({ getLoadInfo: () => info });
-        mockClient.ping.mockResolvedValue(true);
-        mockClient.getCurrentUser.mockResolvedValue({ name: "U", slug: "u", roles: ["editor"] });
+        fetchUser.mockResolvedValue({ name: "U", slug: "u", roles: ["editor"] });
       }
 
       afterEach(() => {
@@ -349,7 +314,7 @@ describe("AuthTools", () => {
           source: "home",
           siteIds: ["site1", "site2"],
         });
-        mockClient.ping.mockRejectedValue(new WordPressAPIError("Invalid credentials", 401, "incorrect_password"));
+        fetchUser.mockRejectedValue(new WordPressAPIError("Invalid credentials", 401, "incorrect_password"));
 
         const error = await authTools.handleTestAuth(mockClient, {}).catch((e) => e);
 
@@ -364,7 +329,7 @@ describe("AuthTools", () => {
 
       it("names the single-site fallback in the failure message too", async () => {
         withLoadInfo({ mode: "single-site", siteIds: ["default"], searched: ["/a/config.json"] });
-        mockClient.ping.mockResolvedValue(false);
+        fetchUser.mockRejectedValue(new Error("Connection failed"));
 
         const error = await authTools.handleTestAuth(mockClient, {}).catch((e) => e);
 
@@ -393,8 +358,7 @@ describe("AuthTools", () => {
 
     it("should handle different authentication methods in config", async () => {
       mockClient.config.auth.method = "jwt";
-      mockClient.ping.mockResolvedValue(true);
-      mockClient.getCurrentUser.mockResolvedValue({
+      fetchUser.mockResolvedValue({
         name: "JWT User",
         slug: "jwtuser",
         roles: ["subscriber"],
@@ -409,7 +373,7 @@ describe("AuthTools", () => {
   describe("handleGetAuthStatus", () => {
     it("should return authenticated status for authenticated client", async () => {
       mockClient.isAuthenticated = true;
-      mockClient.getCurrentUser.mockResolvedValue({
+      fetchUser.mockResolvedValue({
         name: "Test User",
         slug: "testuser",
       });
@@ -422,12 +386,12 @@ describe("AuthTools", () => {
       expect(result.content).toContain("**Method:** app-password");
       expect(result.content).toContain("**User:** Test User (@testuser)");
 
-      expect(mockClient.getCurrentUser).toHaveBeenCalledTimes(1);
+      expect(mockClient.requestWithMetadata).toHaveBeenCalledTimes(1);
     });
 
     it("should return not authenticated status for unauthenticated client", async () => {
       // Simulate WordPress rejecting the credentials (live probe behaviour)
-      mockClient.getCurrentUser.mockRejectedValue(new Error("Unauthorized"));
+      fetchUser.mockRejectedValue(new Error("Unauthorized"));
 
       const result = await authTools.handleGetAuthStatus(mockClient, {});
 
@@ -435,12 +399,22 @@ describe("AuthTools", () => {
       expect(result.content).toContain("**Status:** Not connected. Use 'wp_test_auth' to verify credentials.");
       expect(result.content).toContain("**Reason:** Unauthorized");
 
-      expect(mockClient.getCurrentUser).toHaveBeenCalledTimes(1);
+      expect(mockClient.requestWithMetadata).toHaveBeenCalledTimes(1);
     });
 
-    it("should handle getCurrentUser failure gracefully and report not-connected", async () => {
+    it("reports a revoked login even when the user record is still cached", async () => {
+      mockClient.getCurrentUser.mockResolvedValue({ name: "Test User", slug: "testuser" });
+      fetchUser.mockRejectedValue(new WordPressAPIError("The password is incorrect", 401, "incorrect_password"));
+
+      const result = await authTools.handleGetAuthStatus(mockClient, {});
+
+      expect(result.content).toContain("**Authenticated:** ❌ No");
+      expect(result.content).toContain("**Reason:** The password is incorrect");
+    });
+
+    it("should handle a failed user request gracefully and report not-connected", async () => {
       // A failed live probe means not connected — should not throw
-      mockClient.getCurrentUser.mockRejectedValue(new Error("User fetch failed"));
+      fetchUser.mockRejectedValue(new Error("User fetch failed"));
 
       const result = await authTools.handleGetAuthStatus(mockClient, {});
 
@@ -460,7 +434,7 @@ describe("AuthTools", () => {
     it("should handle different authentication methods", async () => {
       mockClient.config.auth.method = "jwt";
       mockClient.isAuthenticated = true;
-      mockClient.getCurrentUser.mockResolvedValue({
+      fetchUser.mockResolvedValue({
         name: "JWT User",
         slug: "jwtuser",
       });
@@ -638,8 +612,7 @@ describe("AuthTools", () => {
     });
 
     it("should handle client without config in handleTestAuth", async () => {
-      const badClient = { ping: vi.fn(), getCurrentUser: vi.fn() };
-      badClient.ping.mockResolvedValue(true);
+      const badClient = { requestWithMetadata: vi.fn().mockResolvedValue({ data: { name: "U", slug: "u" } }) };
 
       await expect(authTools.handleTestAuth(badClient, {})).rejects.toThrow();
     });
@@ -651,16 +624,16 @@ describe("AuthTools", () => {
     });
 
     it("should handle unexpected error types in handleTestAuth", async () => {
-      mockClient.ping.mockRejectedValue("String error");
+      fetchUser.mockRejectedValue("String error");
 
       await expect(authTools.handleTestAuth(mockClient, {})).rejects.toThrow(
-        "Authentication test failed: String error",
+        "Authentication test failed: Site unreachable: https://example.com (String error)",
       );
     });
 
     it("should handle unexpected error types in handleGetAuthStatus gracefully", async () => {
       // A non-Error rejection from the live probe should still return not-connected, not throw
-      mockClient.getCurrentUser.mockRejectedValue(123); // Number as error
+      fetchUser.mockRejectedValue(123); // Number as error
 
       const result = await authTools.handleGetAuthStatus(mockClient, {});
 
@@ -700,8 +673,7 @@ describe("AuthTools", () => {
 
   describe("integration scenarios", () => {
     it("should work with real-world user data structures", async () => {
-      mockClient.ping.mockResolvedValue(true);
-      mockClient.getCurrentUser.mockResolvedValue({
+      fetchUser.mockResolvedValue({
         ID: 1,
         user_login: "admin",
         user_nicename: "admin",
@@ -738,8 +710,7 @@ describe("AuthTools", () => {
         maxRetries: 3,
       };
 
-      mockClient.ping.mockResolvedValue(true);
-      mockClient.getCurrentUser.mockResolvedValue({
+      fetchUser.mockResolvedValue({
         name: "Complex User",
         slug: "complex-user",
         roles: ["administrator", "editor", "author"],

@@ -1,6 +1,7 @@
 import { WordPressClient } from "@/client/api.js";
 import type { MCPToolSchema } from "@/types/mcp.js";
 import { WordPressAPIError, type AuthConfig } from "@/types/client.js";
+import type { WordPressUser } from "@/types/wordpress.js";
 import { getErrorMessage, preserveToolError } from "@/utils/error.js";
 import { ServerConfiguration, type ConfigFileSource, type ConfigLoadInfo } from "@/config/ServerConfiguration.js";
 
@@ -58,6 +59,14 @@ function configurationSuffix(info: ConfigLoadInfo | undefined): string {
   }
   const sites = description.sites ? `; sites: ${description.sites}` : "";
   return ` (configuration: ${description.headline}${sites})`;
+}
+
+/**
+ * Reads the logged-in user past the client cache: a cached record would report a revoked login as working.
+ */
+async function fetchCurrentUser(client: WordPressClient): Promise<WordPressUser> {
+  const { data } = await client.requestWithMetadata<WordPressUser>("GET", "users/me?context=edit");
+  return data;
 }
 
 /**
@@ -154,11 +163,9 @@ export class AuthTools {
   ): Promise<Record<string, unknown>> {
     const TIMEOUT_MS = 10_000;
     let timeoutHandle: ReturnType<typeof setTimeout> | undefined;
-    let timedOut = false;
 
     const timeoutSignal = new Promise<never>((_, reject) => {
       timeoutHandle = setTimeout(() => {
-        timedOut = true;
         reject(new Error(`Connection timed out after ${TIMEOUT_MS / 1000}s`));
       }, TIMEOUT_MS);
     });
@@ -166,29 +173,16 @@ export class AuthTools {
     try {
       return await Promise.race([
         (async () => {
-          const reachable = await client.ping();
-          // Promise.race doesn't cancel the losing branch — if ping() was
-          // still pending when the timeout fired, the race has already
-          // settled by the time it resolves. Stop here instead of making
-          // an unnecessary (and unobserved) getCurrentUser() request.
-          if (timedOut) {
-            throw new Error("Superseded by timeout");
-          }
-          if (!reachable) {
-            // ping() swallows its error, so ask again with a call that reports it: an HTTP answer (e.g. a 401)
-            // means the site was reached. A returned user may be cached, so it does not prove the site is up.
-            let cause = "";
-            try {
-              await client.getCurrentUser();
-            } catch (error) {
-              if (error instanceof WordPressAPIError && error.statusCode !== undefined) {
-                throw error;
-              }
-              cause = ` (${getErrorMessage(error)})`;
+          let user: WordPressUser;
+          try {
+            user = await fetchCurrentUser(client);
+          } catch (error) {
+            // An HTTP answer (e.g. a 401) means the site was reached, so pass it on as it is.
+            if (error instanceof WordPressAPIError && error.statusCode !== undefined) {
+              throw error;
             }
-            throw new Error(`Site unreachable: ${client.config.baseUrl}${cause}`);
+            throw new Error(`Site unreachable: ${client.config.baseUrl} (${getErrorMessage(error)})`);
           }
-          const user = await client.getCurrentUser();
           const siteConfig = client.config;
 
           const content =
@@ -232,7 +226,7 @@ export class AuthTools {
       // Always do a live probe so the status reflects current reality,
       // not a stale in-memory flag that may not have been set yet.
       try {
-        const user = await client.getCurrentUser();
+        const user = await fetchCurrentUser(client);
         content =
           `**Authentication Status for ${config.baseUrl}**\n\n` +
           `**Authenticated:** ✅ Yes\n` +

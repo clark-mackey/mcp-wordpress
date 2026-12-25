@@ -128,6 +128,10 @@ post's last modification is part of the key (contract: `src/cache/AGENTS.md`).
 by the server for later tool invocations. When validating alternate credentials, verify them with an isolated throwaway
 client and leave the shared client/config/cache untouched.
 
+**Auth checks are live**: `wp_test_auth` and `wp_get_auth_status` read `users/me` once through
+`client.requestWithMetadata()`, which bypasses the GET cache. Don't use `ping()` or `getCurrentUser()` there: cached
+answers report a revoked login as working, and a second request can use up the 10-second limit.
+
 **Performance and cache output** (`performance/`, `cache.ts`): scope labels, hit-rate formatting, history windows and
 alert-number rounding are contracts in `src/performance/AGENTS.md` — read it before editing these files.
 
