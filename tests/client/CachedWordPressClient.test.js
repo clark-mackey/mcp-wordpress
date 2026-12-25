@@ -2,6 +2,7 @@ import { vi } from "vitest";
 import { CachedWordPressClient } from "@/client/CachedWordPressClient.js";
 import { WordPressClient } from "@/client/api.js";
 import { CacheManager } from "@/cache/CacheManager.js";
+import { SecurityConfig } from "@/security/SecurityConfig.js";
 
 // Mock the SecurityConfig
 vi.mock("../../dist/security/SecurityConfig.js", () => ({
@@ -457,6 +458,143 @@ describe("CachedWordPressClient", () => {
       // incorrectly return the stale cached "Original Title".
       const secondRead = await cachedClient.getPost(1);
       expect(secondRead.title.rendered).toBe("Updated Title");
+    });
+  });
+
+  describe("array query params", () => {
+    const sentQuery = () => {
+      const endpoint = WordPressClient.prototype.requestWithMetadata.mock.calls.at(-1)[1];
+      return new URLSearchParams(endpoint.split("?")[1] ?? "");
+    };
+
+    it("sends an array filter as one comma-separated value, because PHP keeps only the last repeated key", async () => {
+      await cachedClient.getPosts({ categories: [1, 2, 3], tags: [7], status: ["publish", "draft"] });
+
+      expect(sentQuery().getAll("categories")).toEqual(["1,2,3"]);
+      expect(sentQuery().getAll("tags")).toEqual(["7"]);
+      expect(sentQuery().getAll("status")).toEqual(["publish,draft"]);
+    });
+
+    it("caches different array filters separately", async () => {
+      vi.clearAllMocks();
+
+      await cachedClient.getPosts({ categories: [1, 3] });
+      await cachedClient.getPosts({ categories: [2, 3] });
+      await cachedClient.getPosts({ categories: [1, 3] });
+
+      expect(WordPressClient.prototype.requestWithMetadata).toHaveBeenCalledTimes(2);
+    });
+
+    it("omits an empty array filter", async () => {
+      await cachedClient.getPosts({ categories: [], per_page: 5 });
+
+      expect(sentQuery().has("categories")).toBe(false);
+      expect(sentQuery().get("per_page")).toBe("5");
+    });
+
+    it("leaves keys repeated in the endpoint's own query string unchanged", async () => {
+      await cachedClient.request("GET", "posts?categories[]=1&categories[]=2");
+
+      expect(sentQuery().getAll("categories[]")).toEqual(["1", "2"]);
+    });
+
+    it("repeats a bracketed key passed in params, because PHP reads a comma list there as one item", async () => {
+      await cachedClient.getPosts({ "categories[]": [1, 2] });
+
+      expect(sentQuery().getAll("categories[]")).toEqual(["1", "2"]);
+    });
+
+    it("still sends filters when caching is turned off", async () => {
+      const original = SecurityConfig.cache.enabled;
+      SecurityConfig.cache.enabled = false;
+      try {
+        await cachedClient.getPosts({ categories: [1, 2], per_page: 5 });
+      } finally {
+        SecurityConfig.cache.enabled = original;
+      }
+
+      const [method, endpoint] = WordPressClient.prototype.request.mock.calls.at(-1);
+      expect(method).toBe("GET");
+      const query = new URLSearchParams(endpoint.split("?")[1] ?? "");
+      expect(query.get("categories")).toBe("1,2");
+      expect(query.get("per_page")).toBe("5");
+    });
+  });
+
+  describe("invalidation after settings updates and failed writes", () => {
+    it("reads fresh site settings after an update, which WordPress takes as a POST", async () => {
+      vi.clearAllMocks();
+      await cachedClient.getSiteSettings();
+      await cachedClient.getSiteSettings();
+      expect(WordPressClient.prototype.requestWithMetadata).toHaveBeenCalledTimes(1);
+
+      await cachedClient.updateSiteSettings({ title: "New title" });
+      await cachedClient.getSiteSettings();
+
+      expect(WordPressClient.prototype.requestWithMetadata).toHaveBeenCalledTimes(2);
+    });
+
+    it.each([
+      ["POST", "posts"],
+      ["PUT", "posts/1"],
+      ["PATCH", "posts/1"],
+      ["DELETE", "posts/1"],
+    ])("invalidates after a %s that throws, and rethrows the original error", async (method, endpoint) => {
+      vi.clearAllMocks();
+      await cachedClient.getPosts();
+      const timeout = new Error("Request timeout");
+      WordPressClient.prototype.request.mockRejectedValueOnce(timeout);
+
+      await expect(cachedClient.request(method, endpoint, { title: "Saved anyway" })).rejects.toBe(timeout);
+      await cachedClient.getPosts();
+
+      expect(WordPressClient.prototype.requestWithMetadata).toHaveBeenCalledTimes(2);
+    });
+
+    it.each([
+      ["a full core URL", "https://test-site.com/wp-json/wp/v2/posts/1"],
+      ["a leading slash", "/posts/1"],
+      ["a query string", "posts?context=edit"],
+    ])("invalidates after a write to %s", async (_label, endpoint) => {
+      vi.clearAllMocks();
+      await cachedClient.getPosts();
+
+      await cachedClient.request("PUT", endpoint, { title: "New title" });
+      await cachedClient.getPosts();
+
+      expect(WordPressClient.prototype.requestWithMetadata).toHaveBeenCalledTimes(2);
+    });
+
+    it("invalidates after a requestWithMetadata write and returns its full response", async () => {
+      await cachedClient.getSiteSettings();
+
+      const response = await cachedClient.requestWithMetadata("POST", "settings", { title: "New title" });
+      expect(response.status).toBe(200);
+      vi.clearAllMocks();
+      await cachedClient.getSiteSettings();
+
+      expect(WordPressClient.prototype.requestWithMetadata).toHaveBeenCalledTimes(1);
+    });
+
+    it("invalidates after a requestWithMetadata write that throws, and rethrows the original error", async () => {
+      await cachedClient.getSiteSettings();
+      const timeout = new Error("Request timeout");
+      WordPressClient.prototype.requestWithMetadata.mockRejectedValueOnce(timeout);
+
+      await expect(cachedClient.requestWithMetadata("POST", "settings", {})).rejects.toBe(timeout);
+      vi.clearAllMocks();
+      await cachedClient.getSiteSettings();
+
+      expect(WordPressClient.prototype.requestWithMetadata).toHaveBeenCalledTimes(1);
+    });
+
+    it("keeps the cache after a requestWithMetadata GET", async () => {
+      await cachedClient.getSiteSettings();
+      await cachedClient.requestWithMetadata("GET", "settings");
+      vi.clearAllMocks();
+      await cachedClient.getSiteSettings();
+
+      expect(WordPressClient.prototype.requestWithMetadata).not.toHaveBeenCalled();
     });
   });
 

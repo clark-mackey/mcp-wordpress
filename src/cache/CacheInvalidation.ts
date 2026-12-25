@@ -254,8 +254,9 @@ export class CacheInvalidation {
     });
 
     // Settings invalidation rules (rarely change)
+    // WordPress takes a settings update as a POST, which arrives here as "create"
     this.registerRule("settings", {
-      trigger: "update",
+      trigger: "*",
       patterns: ["settings.*"],
       immediate: true,
       cascade: false,

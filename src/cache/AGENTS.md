@@ -20,7 +20,9 @@ Owns `src/cache/`. Consumed by `src/client/AGENTS.md` (`CachedWordPressClient`).
   **`trigger()`/`invalidateResource()` resolve only once the queued event has actually been processed** (no
   `setImmediate`/deferred-tick hop) — this is a read-after-write guarantee `CachedWordPressClient`'s mutating methods
   depend on: an immediate read after an awaited write must see fresh data. Don't reintroduce deferred processing without
-  adding a separately-named method for it; no current caller wants fire-and-forget invalidation.
+  adding a separately-named method for it; no current caller wants fire-and-forget invalidation. The event type follows
+  the HTTP method, and WordPress takes some updates as POST ("create"), so a resource updated that way (`settings`)
+  needs a `"*"` trigger.
 - `SEOCacheManager.ts` — `CacheManager` subclass with SEO-specific TTL tiers pulled from `Config`. **SEO TTLs are
   seconds** (`SEO_CACHE_*_TTL`, `DEFAULT_TTL`, `ttlFor()`, every SEO caller) while `CacheManager` counts milliseconds;
   its `set()` override converts, so never pass milliseconds to it. One instance serves every site, so SEO keys come from

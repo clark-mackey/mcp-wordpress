@@ -8,7 +8,7 @@ import { CacheManager, type CacheStats } from "@/cache/CacheManager.js";
 import { HttpCacheWrapper } from "@/cache/HttpCacheWrapper.js";
 import { CacheInvalidation } from "@/cache/CacheInvalidation.js";
 import { SecurityConfig } from "@/security/SecurityConfig.js";
-import type { WordPressClientConfig, HTTPMethod, RequestOptions } from "@/types/client.js";
+import type { WordPressClientConfig, HTTPMethod, RawResponse, RequestOptions } from "@/types/client.js";
 import type {
   WordPressPost,
   WordPressUser,
@@ -60,15 +60,15 @@ export class CachedWordPressClient extends WordPressClient {
     const upperMethod = method.toUpperCase();
 
     // Only cache GET requests
-    if (upperMethod !== "GET" || !SecurityConfig.cache.enabled) {
-      const response = await super.request<T>(method, endpoint, data, options);
-
-      // Trigger cache invalidation for write operations
-      if (["POST", "PUT", "PATCH", "DELETE"].includes(upperMethod)) {
-        await this.handleCacheInvalidation(method, endpoint, data);
+    if (upperMethod !== "GET") {
+      try {
+        return await super.request<T>(method, endpoint, data, options);
+      } finally {
+        // Also after an error: WordPress may have saved a write whose response timed out
+        if (["POST", "PUT", "PATCH", "DELETE"].includes(upperMethod)) {
+          await this.handleCacheInvalidation(method, endpoint, data);
+        }
       }
-
-      return response;
     }
 
     // Normalize endpoint/query params so both the HTTP request and cache key stay in sync
@@ -81,7 +81,7 @@ export class CachedWordPressClient extends WordPressClient {
     const url = this.buildRequestUrl(normalizedEndpoint);
 
     // Never cache the current user: callers use it to check that the login still works.
-    if (CURRENT_USER_URL.test(url)) {
+    if (!SecurityConfig.cache.enabled || CURRENT_USER_URL.test(url)) {
       return await super.request<T>(method, normalizedEndpoint, data, baseOptions);
     }
 
@@ -114,6 +114,23 @@ export class CachedWordPressClient extends WordPressClient {
     );
 
     return response.data;
+  }
+
+  /**
+   * Never answers from the cache, but a write still has to clear it
+   */
+  async requestWithMetadata<T = unknown>(
+    method: HTTPMethod,
+    endpoint: string,
+    data: unknown = null,
+    options: RequestOptions = {},
+  ): Promise<RawResponse<T>> {
+    try {
+      return await super.requestWithMetadata<T>(method, endpoint, data, options);
+    } finally {
+      // Does nothing for a GET
+      await this.handleCacheInvalidation(method, endpoint, data);
+    }
   }
 
   /**
@@ -212,8 +229,11 @@ export class CachedWordPressClient extends WordPressClient {
    */
 
   private extractEndpoint(url: string): string {
-    // Simple approach - use the endpoint part
-    return url.replace(/^.*\/wp-json\/wp\/v2\//, "").split("?")[0];
+    // Path under /wp/v2/, for full URLs and relative endpoints alike
+    return url
+      .split("?")[0]
+      .replace(/^.*\/wp-json\/wp\/v2\//, "")
+      .replace(/^\/+/, "");
   }
 
   /**
@@ -270,8 +290,13 @@ export class CachedWordPressClient extends WordPressClient {
     if (params) {
       for (const [key, value] of Object.entries(params)) {
         if (value === undefined || value === null) continue;
-        const values = Array.isArray(value) ? value : [value];
-        collectedParams[key] = values.map((item) => String(item));
+        if (Array.isArray(value)) {
+          // One comma-separated value: PHP keeps only the last of several repeated keys, unless they end in []
+          const items = value.map((item) => String(item));
+          collectedParams[key] = key.endsWith("[]") || items.length === 0 ? items : [items.join(",")];
+        } else {
+          collectedParams[key] = [String(value)];
+        }
       }
     }
 
@@ -313,8 +338,9 @@ export class CachedWordPressClient extends WordPressClient {
    * Handle cache invalidation for write operations
    */
   private async handleCacheInvalidation(method: string, endpoint: string, data: unknown): Promise<void> {
-    const resource = this.extractResourceFromEndpoint(endpoint);
-    const id = this.extractIdFromEndpoint(endpoint);
+    const path = this.extractEndpoint(endpoint);
+    const resource = this.extractResourceFromEndpoint(path);
+    const id = this.extractIdFromEndpoint(path);
 
     let operationType: "create" | "update" | "delete";
 

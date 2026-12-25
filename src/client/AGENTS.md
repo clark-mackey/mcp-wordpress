@@ -65,6 +65,12 @@ works; `getCurrentUser()` must go through `this.request()`, not `super`, or the 
 `SEOWordPressClient` (Yoast/RankMath/SEOPress metadata; Yoast's `yoast_head_json` sits beside `meta` in the REST
 response, so read content through `metaOf()`), `MockWordPressClient` (tests/CI, no live WP backend).
 
+**Cached client rules**: writes invalidate in a `finally`, so a write that throws (WordPress may have saved it before a
+timeout) still clears the cache. This covers `request()` and `requestWithMetadata()`, with relative endpoints or full
+`/wp-json/wp/v2/` URLs; plugin routes outside `/wp/v2` have no invalidation rules, so read them back with
+`requestWithMetadata()`. Array values in `options.params` go out as one comma-separated value, because PHP keeps only
+the last repeated key; keys that end in `[]` are repeated instead.
+
 ## Work Guidance
 
 New auth methods or request-pipeline changes go in `api.ts`, matching existing method signatures.
