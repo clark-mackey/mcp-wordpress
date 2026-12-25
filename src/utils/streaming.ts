@@ -295,12 +295,12 @@ export class StreamingUtils {
     const typeName = type.charAt(0).toUpperCase() + type.slice(1);
 
     let response = `${emoji} **${typeName} Results** (Streamed)\n\n`;
-    response += `📊 **Summary**: ${allData.length} items displayed, ${totalProcessed} processed total\n`;
+    response += `📊 **Summary**: ${allData.length} items displayed, ${totalProcessed} processed on this page\n`;
 
     if (hasMore) {
       response += `⏳ **Status**: More data available (streaming in progress)\n`;
     } else {
-      response += `✅ **Status**: Complete\n`;
+      response += `✅ **Status**: This page is complete\n`;
     }
 
     response += `🕐 **Retrieved**: ${new Date().toLocaleString()}\n\n`;

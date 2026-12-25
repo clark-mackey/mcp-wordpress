@@ -29,6 +29,14 @@ describe("pageHint", () => {
     expect(pageHint(20, { per_page: 20, page: 3 })).toContain("Page 3");
   });
 
+  it("suggests a larger per_page only while one is allowed", () => {
+    expect(pageHint(99, { per_page: 99 })).toContain("or raise `per_page` (max 100).");
+
+    const atMaximum = pageHint(100, { per_page: 100 });
+    expect(atMaximum).toContain("request `page=2`.");
+    expect(atMaximum).not.toContain("raise `per_page`");
+  });
+
   it("tolerates non-numeric params", () => {
     expect(pageHint(10, { per_page: "x", page: null })).toContain("`page=2`");
   });
@@ -167,14 +175,29 @@ describe("wp_search_site result cap", () => {
       type: "post",
       subtype: "post",
     }));
-  const search = (count) =>
-    new SiteTools().handleSearchSite({ search: vi.fn().mockResolvedValue(results(count)) }, { term: "r" });
+  const search = (count, params = {}) =>
+    new SiteTools().handleSearchSite({ search: vi.fn().mockResolvedValue(results(count)) }, { term: "r", ...params });
 
   it("says more may exist when the page is full, without naming inputs the tool does not accept", async () => {
     const text = await search(10);
 
     expect(text).toContain("more may exist");
     expect(text).not.toMatch(/`(per_)?page/);
+  });
+
+  it("suggests setting type only when the search did not set it", async () => {
+    expect(await search(10)).toContain("or set `type`");
+
+    const typed = await search(10, { type: "post" });
+    expect(typed).toContain("use a more specific `term`.");
+    expect(typed).not.toContain("set `type`");
+  });
+
+  it("does not claim a result count that differs from the list", async () => {
+    const text = await search(12);
+
+    expect(text).toContain("more may exist");
+    expect(text).not.toContain("first 10");
   });
 
   it("adds no note below the cap", async () => {
@@ -217,6 +240,29 @@ describe("large lists keep the fields needed to act on an item", () => {
     }
     expect(text).toContain("Roles: editor, author\n");
     expect(text.match(/Roles:/g)).toHaveLength(1);
+  });
+});
+
+// Regression: the streaming header said "processed total" and "Status: Complete" above the next-page note.
+describe("large lists do not present one page as the whole site", () => {
+  const items = Array.from({ length: 100 }, (_, i) => ({
+    id: i + 1,
+    name: `User ${i}`,
+    title: { rendered: `Post ${i}` },
+    status: "publish",
+    date: "2024-01-01T00:00:00",
+  }));
+
+  it.each([
+    ["users", (params) => new UserTools().handleListUsers({ getUsers: vi.fn().mockResolvedValue(items) }, params)],
+    ["posts", (params) => handleListPosts({ getPosts: vi.fn().mockResolvedValue(items) }, params)],
+  ])("scopes the %s summary and status to this page", async (_label, list) => {
+    const text = await list({ per_page: 100 });
+
+    expect(text).toContain("100 items displayed, 100 processed on this page\n");
+    expect(text).toContain("**Status**: This page is complete\n");
+    expect(text).not.toContain("processed total");
+    expect(text).toContain("`page=2`");
   });
 });
 

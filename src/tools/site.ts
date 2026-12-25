@@ -238,7 +238,7 @@ export class SiteTools {
           })
           .join("\n") +
         (results.length >= SEARCH_RESULT_CAP
-          ? `\n\n📄 Only the first ${SEARCH_RESULT_CAP} results are returned — more may exist; use a more specific \`term\` or set \`type\`.`
+          ? `\n\n📄 Results may be capped — more may exist; use a more specific \`term\`${type ? "" : " or set `type`"}.`
           : "");
       return content;
     } catch (_error) {

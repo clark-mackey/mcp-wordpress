@@ -47,7 +47,7 @@ vi.mock("../../../dist/utils/streaming.js", () => ({
     formatStreamingResponse: vi
       .fn()
       .mockReturnValue(
-        "**Users Results** (Streamed)\n\n📊 **Summary**: 35 items displayed, 35 processed total\n✅ **Status**: Complete\n🕐 **Retrieved**: 12/20/2024, 11:10:01 AM\n\n1. **User 1**\n   📧 user1@example.com\n\n2. **User 35**\n   📧 user35@example.com\n",
+        "**Users Results** (Streamed)\n\n📊 **Summary**: 35 items displayed, 35 processed on this page\n✅ **Status**: This page is complete\n🕐 **Retrieved**: 12/20/2024, 11:10:01 AM\n\n1. **User 1**\n   📧 user1@example.com\n\n2. **User 35**\n   📧 user35@example.com\n",
       ),
   },
 }));
