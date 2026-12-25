@@ -72,7 +72,8 @@ way, a 404 with a WordPress error code from the first request wins.
 
 **Subclasses**: `CachedWordPressClient` (transparent GET caching + write-invalidation via `src/cache/`; except
 `GET users/me`, which `request()` always sends to WordPress because the auth tools use it to check that the login still
-works; `getCurrentUser()` must go through `this.request()`, not `super`, or the performance monitor misses it),
+works, and any GET with `context=edit`, because its body is written back and an old copy would undo newer edits;
+`getCurrentUser()` must go through `this.request()`, not `super`, or the performance monitor misses it),
 `SEOWordPressClient` (Yoast/RankMath/SEOPress metadata; Yoast's `yoast_head_json` sits beside `meta` in the REST
 response, so read content through `metaOf()`), `MockWordPressClient` (tests/CI, no live WP backend).
 
