@@ -245,9 +245,9 @@ describe("CommentTools", () => {
       const result = await commentTools.handleGetComment(mockClient, { id: 1 });
 
       expect(typeof result).toBe("string");
-      expect(result).toContain("**Date:**");
-      // Should contain formatted date/time (flexible for different locales)
-      expect(result).toMatch(/\d{1,2}[./-]\d{1,2}[./-]\d{4}/); // Date format pattern (flexible)
+      // The tool formats in the host locale, whose field order varies (year-first under LC_ALL=C),
+      // so compare with the exact host-locale rendering instead of one locale's digit pattern.
+      expect(result).toContain(`- **Date:** ${new Date("2024-01-01T12:30:00").toLocaleString()}\n`);
     });
   });
 
