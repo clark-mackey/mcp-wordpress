@@ -18,7 +18,7 @@
  */
 
 import { LoggerFactory } from "@/utils/logger.js";
-import type { SchemaMarkup, SEOToolParams } from "@/types/seo.js";
+import type { SchemaMarkup, SchemaType, SEOToolParams } from "@/types/seo.js";
 import type { WordPressPost } from "@/types/wordpress.js";
 
 /**
@@ -63,11 +63,6 @@ interface ArticleSchemaData {
   description: string;
   datePublished: string;
   dateModified: string;
-  author: {
-    "@type": "Person";
-    name: string;
-    url?: string;
-  };
   publisher: {
     "@type": "Organization";
     name: string;
@@ -137,8 +132,11 @@ interface FAQSchemaData {
   }>;
 }
 
+/** Tool schema types whose schema.org name differs. */
+const SCHEMA_ORG_TYPES: Partial<Record<SchemaType, SchemaMarkup["@type"]>> = { FAQ: "FAQPage", Website: "WebSite" };
+
 /**
- * Schema Generator Class
+ * Schema Generator Class. Its output is ready to publish, so unknown values are left out, never made up.
  */
 export class SchemaGenerator {
   private logger = LoggerFactory.tool("schema_generator");
@@ -161,7 +159,7 @@ export class SchemaGenerator {
 
     const baseSchema: SchemaMarkup = {
       "@context": "https://schema.org",
-      "@type": params.schemaType,
+      "@type": SCHEMA_ORG_TYPES[params.schemaType] ?? params.schemaType,
     };
 
     // Generate schema based on type
@@ -226,11 +224,6 @@ export class SchemaGenerator {
       description: excerpt || content.substring(0, 160) + "...",
       datePublished: post.date || new Date().toISOString(),
       dateModified: post.modified || post.date || new Date().toISOString(),
-      author: {
-        "@type": "Person",
-        name: this.getAuthorName(post),
-        ...(this.getAuthorUrl(post) ? { url: this.getAuthorUrl(post)! } : {}),
-      },
       publisher: this.getPublisherInfo(options),
       mainEntityOfPage: post.link || `https://example.com/post/${post.id}`,
       wordCount: this.countWords(content),
@@ -447,7 +440,7 @@ export class SchemaGenerator {
     options: SchemaOptions,
   ): SchemaMarkup {
     // Extract breadcrumb path from post URL or categories
-    const breadcrumbs = this.extractBreadcrumbs(post);
+    const breadcrumbs = this.extractBreadcrumbs(post, options.siteConfig?.url);
 
     return {
       ...baseSchema,
@@ -470,7 +463,7 @@ export class SchemaGenerator {
       ...baseSchema,
       name: post.title?.rendered || "Event",
       description: this.extractTextContent(post.excerpt?.rendered || ""),
-      startDate: eventInfo.startDate || new Date().toISOString(),
+      ...(eventInfo.startDate && { startDate: eventInfo.startDate }),
       ...(eventInfo.endDate && { endDate: eventInfo.endDate }),
       ...(eventInfo.location && {
         location: {
@@ -505,10 +498,6 @@ export class SchemaGenerator {
       name: post.title?.rendered || "Recipe",
       description: this.extractTextContent(post.excerpt?.rendered || ""),
       ...(images.length > 0 && { image: images }),
-      author: {
-        "@type": "Person",
-        name: this.getAuthorName(post),
-      },
       ...(recipeInfo.prepTime && { prepTime: recipeInfo.prepTime }),
       ...(recipeInfo.cookTime && { cookTime: recipeInfo.cookTime }),
       ...(recipeInfo.totalTime && { totalTime: recipeInfo.totalTime }),
@@ -570,10 +559,6 @@ export class SchemaGenerator {
       ...(videoInfo.thumbnail && { thumbnailUrl: videoInfo.thumbnail }),
       ...(videoInfo.duration && { duration: videoInfo.duration }),
       uploadDate: post.date || new Date().toISOString(),
-      author: {
-        "@type": "Person",
-        name: this.getAuthorName(post),
-      },
     };
   }
 
@@ -609,18 +594,16 @@ export class SchemaGenerator {
       ...baseSchema,
       itemReviewed: {
         "@type": reviewInfo.itemType || "Thing",
-        name: reviewInfo.itemName || "Reviewed Item",
+        ...(reviewInfo.itemName && { name: reviewInfo.itemName }),
       },
-      reviewRating: {
-        "@type": "Rating",
-        ratingValue: reviewInfo.rating || 5,
-        bestRating: reviewInfo.bestRating || 5,
-        worstRating: reviewInfo.worstRating || 1,
-      },
-      author: {
-        "@type": "Person",
-        name: this.getAuthorName(post),
-      },
+      ...(reviewInfo.rating !== undefined && {
+        reviewRating: {
+          "@type": "Rating",
+          ratingValue: reviewInfo.rating,
+          bestRating: reviewInfo.bestRating || 5,
+          worstRating: reviewInfo.worstRating || 1,
+        },
+      }),
       reviewBody: this.extractTextContent(post.content?.rendered || ""),
       datePublished: post.date || new Date().toISOString(),
     };
@@ -658,22 +641,6 @@ export class SchemaGenerator {
    */
   private countWords(text: string): number {
     return text.split(/\s+/).filter((word) => word.length > 0).length;
-  }
-
-  /**
-   * Get author name from post
-   */
-  private getAuthorName(post: WordPressPost): string {
-    // This would typically come from WordPress API author data
-    return "Author"; // Placeholder
-  }
-
-  /**
-   * Get author URL from post
-   */
-  private getAuthorUrl(post: WordPressPost): string | undefined {
-    // This would typically come from WordPress API author data
-    return undefined; // Placeholder
   }
 
   /**
@@ -815,10 +782,13 @@ export class SchemaGenerator {
   /**
    * Extract breadcrumbs from post
    */
-  private extractBreadcrumbs(post: WordPressPost): Array<{ name: string; url: string }> {
+  private extractBreadcrumbs(
+    post: WordPressPost,
+    siteUrl = "https://example.com",
+  ): Array<{ name: string; url: string }> {
     // Implement breadcrumb extraction logic
     return [
-      { name: "Home", url: "https://example.com" },
+      { name: "Home", url: siteUrl },
       { name: post.title?.rendered || "Post", url: post.link || "#" },
     ]; // Placeholder
   }

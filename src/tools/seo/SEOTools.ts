@@ -19,7 +19,7 @@
 import { WordPressClient } from "@/client/api.js";
 import { SEOWordPressClient } from "@/client/SEOWordPressClient.js";
 import { LoggerFactory } from "@/utils/logger.js";
-import { validateRequired, handleToolError } from "@/utils/error.js";
+import { validateRequired, handleToolError, preserveToolError } from "@/utils/error.js";
 import { ContentAnalyzer } from "./analyzers/ContentAnalyzer.js";
 import { MetaGenerator } from "./generators/MetaGenerator.js";
 import { SchemaGenerator } from "./generators/SchemaGenerator.js";
@@ -234,7 +234,7 @@ export class SEOTools {
           return cached as SchemaMarkup;
         }
 
-        const schema = await this.createSchema(post as WordPressPost, params);
+        const schema = await this.createSchema(client, post as WordPressPost, params);
 
         await this.cacheResult(cacheKey, schema, "schema");
 
@@ -377,8 +377,8 @@ export class SEOTools {
         await this.cacheResult(cacheKey, result, "serp");
         return result;
       } catch (_error) {
-        handleToolError(_error, "track SERP positions", { site: params.site });
-        throw _error;
+        // Not handleToolError(): it would explain a Search Console 403 or 429 as a WordPress problem.
+        preserveToolError("Failed to track SERP positions", _error);
       }
     });
   }
@@ -401,8 +401,7 @@ export class SEOTools {
         await this.cacheResult(cacheKey, result, "keywords");
         return result;
       } catch (_error) {
-        handleToolError(_error, "keyword research", { site: params.site });
-        throw _error;
+        preserveToolError("Failed to research keywords", _error);
       }
     });
   }
@@ -533,7 +532,15 @@ export class SEOTools {
     return await bulkOps.bulkUpdateMetadata(params, progressCallback);
   }
 
-  private async createSchema(post: WordPressPost, params: SEOToolParams): Promise<SchemaMarkup> {
+  private async createSchema(
+    client: WordPressClient,
+    post: WordPressPost,
+    params: SEOToolParams,
+  ): Promise<SchemaMarkup> {
+    const siteUrl = client.getSiteUrl();
+    // Only administrators may read the settings; for others the host name stands in for the site title.
+    const settings = await client.getSiteSettings().catch(() => undefined);
+
     // Generate schema markup
     const options = {
       includeAuthor: true,
@@ -541,16 +548,17 @@ export class SEOTools {
       includeBreadcrumbs: params.schemaType === "BreadcrumbList",
       includeImages: true,
       siteConfig: {
-        name: "WordPress Site", // This could be configurable
-        url: "https://example.com", // This could come from site settings
-        description: "WordPress site with SEO optimization",
+        name: settings?.title || new URL(siteUrl).hostname,
+        url: siteUrl,
+        ...(settings?.description && { description: settings.description }),
       },
       customProperties: {
         ...(params.focusKeywords && { keywords: params.focusKeywords }),
       },
     };
 
-    return await this.schemaGenerator.generateSchema(post, params, options);
+    const schema = await this.schemaGenerator.generateSchema(post, params, options);
+    return { ...schema, ...(params.customData as Partial<SchemaMarkup> | undefined) };
   }
 
   private async performSchemaValidation(params: SEOToolParams): Promise<unknown> {
@@ -656,21 +664,18 @@ export class SEOTools {
   }
 
   /**
-   * Get live SEO data for multiple posts
+   * Get live SEO data for one post or page
    */
-  async getLiveSEOData(client: WordPressClient, params: SEOToolParams & { maxPosts?: number }): Promise<unknown> {
+  async getLiveSEOData(client: WordPressClient, params: SEOToolParams): Promise<unknown> {
     const siteLogger = LoggerFactory.tool("wp_seo_get_live_data", params.site);
 
     return await siteLogger.time("Get live SEO data", async () => {
       try {
+        validateRequired(params, ["postId"]);
         const seoClient = new SEOWordPressClient(client.config);
         await seoClient.initializeSEO();
 
-        // Get all posts with SEO data
-        const postsWithSEO = await seoClient.getAllPostsWithSEO({
-          maxPosts: params.maxPosts || 20,
-          includePages: true,
-        });
+        const postsWithSEO = [await seoClient.getItemWithSEO(params.postId as number)];
 
         // Analyze the SEO data
         const analysis = this.analyzeLiveSEOData(postsWithSEO);
@@ -707,7 +712,7 @@ export class SEOTools {
       } catch (_error) {
         handleToolError(_error, "get live SEO data", {
           site: params.site,
-          maxPosts: params.maxPosts,
+          postId: params.postId,
         });
         throw _error;
       }

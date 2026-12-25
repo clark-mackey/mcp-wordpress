@@ -82,8 +82,7 @@ describe("SchemaGenerator", () => {
       expect(result.description).toContain("WordPress SEO techniques");
       expect(result.datePublished).toBe("2023-01-15T10:00:00Z");
       expect(result.dateModified).toBe("2023-01-16T12:00:00Z");
-      expect(result.author).toBeDefined();
-      expect(result.author["@type"]).toBe("Person");
+      expect(result).not.toHaveProperty("author");
       expect(result.publisher).toBeDefined();
       expect(result.publisher["@type"]).toBe("Organization");
       expect(result.mainEntityOfPage).toBe("https://example.com/wordpress-seo-guide");
@@ -103,7 +102,6 @@ describe("SchemaGenerator", () => {
 
       expect(result["@type"]).toBe("Article");
       expect(result.headline).toBeDefined();
-      expect(result.author).toBeDefined();
       expect(result.publisher).toBeDefined();
     });
 
@@ -234,7 +232,7 @@ describe("SchemaGenerator", () => {
 
       const result = await generator.generateSchema(faqPost, params);
 
-      expect(result["@type"]).toBe("FAQ");
+      expect(result["@type"]).toBe("FAQPage");
       expect(result.mainEntity).toBeDefined();
       expect(Array.isArray(result.mainEntity)).toBe(true);
       expect(result.mainEntity.length).toBeGreaterThan(0);
@@ -419,7 +417,7 @@ describe("SchemaGenerator", () => {
 
       const result = await generator.generateSchema(websitePost, params, options);
 
-      expect(result["@type"]).toBe("Website");
+      expect(result["@type"]).toBe("WebSite");
       expect(result.name).toBe("TechCorp Website");
       expect(result.url).toBe("https://techcorp.com");
       expect(result.potentialAction).toBeDefined();

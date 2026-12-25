@@ -534,6 +534,27 @@ describe("SEOPressTools", () => {
       expect(result).toContain('**seopress_titles_single_titles.page.noindex:** (empty) (was "1")');
     });
 
+    it("keeps both changes when two updates of one section overlap", async () => {
+      await Promise.all([
+        run("wp_seopress_update_settings", { section: "titles", changes: { seopress_titles_sep: "|" } }),
+        run("wp_seopress_update_settings", { section: "titles", changes: { seopress_titles_home: "Home" } }),
+      ]);
+
+      expect(state.options.titles).toMatchObject({ seopress_titles_sep: "|", seopress_titles_home: "Home" });
+    });
+
+    it("runs the next update of a section after one that failed", async () => {
+      client.post.mockRejectedValueOnce(new WordPressAPIError("Server error", 500));
+      const [first, second] = await Promise.allSettled([
+        run("wp_seopress_update_settings", { section: "titles", changes: { seopress_titles_sep: "|" } }),
+        run("wp_seopress_update_settings", { section: "titles", changes: { seopress_titles_home: "Home" } }),
+      ]);
+
+      expect(first.status).toBe("rejected");
+      expect(second.status).toBe("fulfilled");
+      expect(state.options.titles).toMatchObject({ seopress_titles_sep: "-", seopress_titles_home: "Home" });
+    });
+
     it("fails when SEOPress drops a setting", async () => {
       state.dropOnSave.add("seopress_titles_sep");
 

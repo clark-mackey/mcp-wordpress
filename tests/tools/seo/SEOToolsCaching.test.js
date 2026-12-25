@@ -39,7 +39,11 @@ describe("SEO result caching", () => {
     vi.setSystemTime(new Date("2026-10-11T08:00:00Z"));
     tools = new SEOTools();
     post = postFor(9201);
-    client = { getPost: vi.fn(async () => post) };
+    client = {
+      getPost: vi.fn(async () => post),
+      getSiteUrl: () => "https://example.com",
+      getSiteSettings: vi.fn(async () => ({ title: "Example" })),
+    };
   });
 
   afterEach(() => {

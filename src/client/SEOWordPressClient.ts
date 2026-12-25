@@ -21,7 +21,7 @@ import { LoggerFactory } from "@/utils/logger.js";
 import { handleToolError } from "@/utils/error.js";
 import { htmlToPlainText } from "@/utils/htmlText.js";
 import type { WordPressPost, WordPressPage } from "@/types/wordpress.js";
-import type { WordPressClientConfig } from "@/types/client.js";
+import { WordPressAPIError, type WordPressClientConfig } from "@/types/client.js";
 import type { SchemaType } from "@/types/seo.js";
 import type { SEOMetadata, SchemaMarkup } from "@/types/seo.js";
 
@@ -250,17 +250,22 @@ export class SEOWordPressClient extends WordPressClient {
   }
 
   /**
-   * Get SEO metadata for a post or page
+   * Get SEO metadata for a post or page. Pass `loaded` when the item was already read with context=edit.
    */
-  async getSEOMetadata(postId: number, type: "post" | "page" = "post"): Promise<SEODataResponse> {
+  async getSEOMetadata(
+    postId: number,
+    type: "post" | "page" = "post",
+    loaded?: WordPressPost | WordPressPage,
+  ): Promise<SEODataResponse> {
     this.logger.debug("Fetching SEO metadata", { postId, type, plugin: this.detectedPlugin });
 
     try {
       // Get the post/page with meta fields
       const content =
-        type === "post"
+        loaded ??
+        (type === "post"
           ? await this.getPost(postId, "edit") // edit context includes meta
-          : await this.getPage(postId, "edit");
+          : await this.getPage(postId, "edit"));
 
       if (!content) {
         throw new Error(`${type} with ID ${postId} not found`);
@@ -301,6 +306,19 @@ export class SEOWordPressClient extends WordPressClient {
       handleToolError(_error, "get SEO metadata", { postId, type });
       throw _error;
     }
+  }
+
+  /**
+   * One post, or the page with that ID when there is no such post, with its SEO data
+   */
+  async getItemWithSEO(id: number): Promise<(WordPressPost | WordPressPage) & { seoData: SEODataResponse }> {
+    let type: "post" | "page" = "post";
+    const content = await this.getPost(id, "edit").catch((error: unknown) => {
+      if (!(error instanceof WordPressAPIError) || error.statusCode !== 404) throw error;
+      type = "page";
+      return this.getPage(id, "edit");
+    });
+    return { ...content, seoData: await this.getSEOMetadata(id, type, content) };
   }
 
   /**

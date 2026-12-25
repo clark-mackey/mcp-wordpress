@@ -648,6 +648,16 @@ const valueAt = (source: unknown, path: string[]): unknown =>
 const settingValue = (value: unknown): string =>
   value === undefined || value === null ? "" : typeof value === "object" ? JSON.stringify(value) : String(value);
 
+/** Last settings update per site and section; each one waits for the update before it. */
+const settingsUpdates = new Map<string, Promise<unknown>>();
+
+/** An update reads the whole option and writes it all back, so overlapping ones would erase each other's changes. */
+function afterEarlierUpdate<T>(key: string, run: () => Promise<T>): Promise<T> {
+  const update = (settingsUpdates.get(key) ?? Promise.resolve()).then(run, run);
+  settingsUpdates.set(key, update);
+  return update;
+}
+
 export async function handleUpdateSettings(client: WordPressClient, params: Params): Promise<unknown> {
   const section = params.section as string;
   const changes = params.changes;
@@ -663,8 +673,8 @@ export async function handleUpdateSettings(client: WordPressClient, params: Para
     );
   }
 
-  return withErrors(`Failed to update SEOPress ${section} settings`, async () => {
-    const path = `options/${section}-settings`;
+  const path = `options/${section}-settings`;
+  const update = async (): Promise<string> => {
     const raw = await read<unknown>(client, path);
     // SEOPress answers an empty option with []. Any other shape is unexpected, and writing
     // over it would erase the option, so stop.
@@ -708,7 +718,10 @@ export async function handleUpdateSettings(client: WordPressClient, params: Para
       throw new Error(`SEOPress ${section} settings were not saved as expected.\n${parts.join("\n")}`);
     }
     return `✅ SEOPress ${section} settings verified after saving.\n\n${lines.join("\n")}`;
-  });
+  };
+  return withErrors(`Failed to update SEOPress ${section} settings`, () =>
+    afterEarlierUpdate(seopressUrl(client, path), update),
+  );
 }
 
 export async function handleTestSitemap(client: WordPressClient, _params: Params): Promise<unknown> {
