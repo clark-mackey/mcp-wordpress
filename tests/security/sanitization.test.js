@@ -23,11 +23,19 @@ describe("Enhanced HTML Sanitization Security Tests", () => {
       expect(result).not.toContain("<script");
     });
 
-    test("should remove script tags with whitespace variations", () => {
+    test("should escape script tags with whitespace variations, which browsers read as text", () => {
       const malicious = '< script >alert("xss")</ script >';
       const result = sanitizeHtml(malicious);
-      expect(result).toBe("alert(&quot;xss&quot;)");
-      expect(result).not.toContain("<script");
+      expect(result).toBe("&lt; script &gt;alert(&quot;xss&quot;)&lt;/ script &gt;");
+      expect(result).not.toContain("<");
+    });
+
+    test.each([
+      ["between < 10 and 20 > 5", "between &lt; 10 and 20 &gt; 5"],
+      ["if a <5 or b> 7", "if a &lt;5 or b&gt; 7"],
+      ["a < b and c > d", "a &lt; b and c &gt; d"],
+    ])("should keep the text of a comparison: %s", (text, expected) => {
+      expect(sanitizeHtml(text)).toBe(expected);
     });
 
     test("should remove self-closing script tags", () => {

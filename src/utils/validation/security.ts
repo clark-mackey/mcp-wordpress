@@ -280,21 +280,18 @@ function parseHtmlTag(
   let i = startIndex + 1;
   let isClosing = false;
 
-  // Skip whitespace
-  while (i < html.length && /\s/.test(html[i])) i++;
-
   // Check for closing tag
-  if (i < html.length && html[i] === "/") {
+  if (html[i] === "/") {
     isClosing = true;
     i++;
-    while (i < html.length && /\s/.test(html[i])) i++;
   }
+
+  // As in browsers, a tag name follows directly and starts with a letter; "a < b" and "<5" are text
+  if (!/[a-zA-Z]/.test(html[i] ?? "")) return null;
 
   // Parse tag name
   const tagNameStart = i;
   while (i < html.length && /[a-zA-Z0-9]/.test(html[i])) i++;
-
-  if (i === tagNameStart) return null; // No valid tag name
 
   const tagName = html.substring(tagNameStart, i);
   const attributes: Array<{ name: string; value: string | null }> = [];

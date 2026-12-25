@@ -54,14 +54,23 @@ describe("SearchConsoleProvider.getPositions", () => {
     expect(results[0].impressions).toBe(0);
   });
 
-  it("handles API errors gracefully and returns null position", async () => {
+  it("reports an API error instead of a null position, which means not ranking", async () => {
     mockQuery.mockRejectedValueOnce(new Error("API quota exceeded"));
 
-    const results = await makeProvider(mockQuery).getPositions(SITE_URL, ["test keyword"]);
+    await expect(makeProvider(mockQuery).getPositions(SITE_URL, ["test keyword"])).rejects.toThrow(
+      'Search Console query for "test keyword" failed: API quota exceeded',
+    );
+  });
 
-    expect(results).toHaveLength(1);
-    expect(results[0].estimatedPosition).toBeNull();
-    expect(results[0].clicks).toBe(0);
+  it("asks for the keyword itself, not for any query that contains it", async () => {
+    mockQuery.mockResolvedValueOnce({ data: { rows: [] } });
+
+    await makeProvider(mockQuery).getPositions(SITE_URL, [" Plumber "]);
+
+    // Search Console stores queries in lower case.
+    expect(mockQuery.mock.calls[0][0].requestBody.dimensionFilterGroups[0].filters).toEqual([
+      { dimension: "QUERY", operator: "EQUALS", expression: "plumber" },
+    ]);
   });
 
   it("processes multiple keywords independently", async () => {
@@ -124,11 +133,11 @@ describe("SearchConsoleProvider.getTopQueries", () => {
     expect(suggestions[0].relevance).toBe(100);
   });
 
-  it("returns empty array when API throws", async () => {
+  it("reports an API error instead of an empty list", async () => {
     mockQuery.mockRejectedValueOnce(new Error("network error"));
 
-    const suggestions = await makeProvider(mockQuery).getTopQueries(SITE_URL, "any keyword");
-
-    expect(suggestions).toEqual([]);
+    await expect(makeProvider(mockQuery).getTopQueries(SITE_URL, "any keyword")).rejects.toThrow(
+      'Search Console query for "any keyword" failed: network error',
+    );
   });
 });

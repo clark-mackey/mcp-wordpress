@@ -152,7 +152,7 @@ describe("CachedWordPressClient", () => {
 
       await cachedClient.getPost(5, "edit");
 
-      expect(WordPressClient.prototype.requestWithMetadata).toHaveBeenCalledWith(
+      expect(WordPressClient.prototype.request).toHaveBeenCalledWith(
         "GET",
         expect.stringContaining("context=edit"),
         null,
@@ -173,13 +173,14 @@ describe("CachedWordPressClient", () => {
       );
     });
 
-    it("should cache edit and view contexts separately", async () => {
+    it("should not answer an edit read from a cached view read", async () => {
       vi.clearAllMocks();
 
       await cachedClient.getPost(5, "view");
       await cachedClient.getPost(5, "edit");
 
-      expect(WordPressClient.prototype.requestWithMetadata).toHaveBeenCalledTimes(2);
+      expect(WordPressClient.prototype.requestWithMetadata).toHaveBeenCalledTimes(1);
+      expect(WordPressClient.prototype.request).toHaveBeenCalledTimes(1);
     });
   });
 
@@ -342,6 +343,31 @@ describe("CachedWordPressClient", () => {
       } finally {
         requestSpy.mockRestore();
       }
+    });
+
+    it.each([
+      ["posts/1?context=edit", {}],
+      ["pages/1", { params: { context: "edit" } }],
+    ])("never answers a read for editing from the cache: %s", async (endpoint, options) => {
+      const requestSpy = vi
+        .spyOn(WordPressClient.prototype, "request")
+        .mockResolvedValueOnce({ id: 1, content: { raw: "old" } })
+        .mockResolvedValueOnce({ id: 1, content: { raw: "edited in WP admin" } });
+
+      try {
+        await cachedClient.request("GET", endpoint, null, options);
+        const second = await cachedClient.request("GET", endpoint, null, options);
+        expect(second.content.raw).toBe("edited in WP admin");
+      } finally {
+        requestSpy.mockRestore();
+      }
+    });
+
+    it("still caches a view read of the same post", async () => {
+      await cachedClient.getPost(1);
+      await cachedClient.getPost(1);
+
+      expect(WordPressClient.prototype.requestWithMetadata).toHaveBeenCalledTimes(1);
     });
 
     it("should cache categories with semi-static settings", async () => {

@@ -55,7 +55,7 @@ Request → Cache Check → API Call (if miss) → Cache Store → Response
 
 ### **Dynamic Data (15 minute TTL)**
 
-- Posts, pages, comments
+- Posts, pages, comments (a read for editing, `context=edit`, is always live, never cached)
 - Cache-Control: `public, max-age=900`
 - **Why**: Content changes frequently, shorter cache needed
 

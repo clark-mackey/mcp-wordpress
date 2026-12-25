@@ -80,8 +80,9 @@ export class CachedWordPressClient extends WordPressClient {
 
     const url = this.buildRequestUrl(normalizedEndpoint);
 
-    // Never cache the current user: callers use it to check that the login still works.
-    if (!SecurityConfig.cache.enabled || CURRENT_USER_URL.test(url)) {
+    // Never cache the current user: callers use it to check that the login still works. Nor a read for
+    // editing: the caller writes the body back, so an old copy would undo edits made elsewhere since.
+    if (!SecurityConfig.cache.enabled || CURRENT_USER_URL.test(url) || normalizedParams.context === "edit") {
       return await super.request<T>(method, normalizedEndpoint, data, baseOptions);
     }
 

@@ -83,8 +83,9 @@ permission problem; a 401, or a 403 with code `rest_not_logged_in`, is a refused
 **SEOPress** (`seopress/`): per-item tools use the `/seopress/v1/posts/{id}/*` field routes (they work on SEOPress
 releases that do not expose its meta in `/wp/v2`); robots/redirect checkboxes read back as `"yes"`/`true`, and fields
 SEOPress global settings force (`can_modify: false`) are refused before writing. `/options/{section}-settings` POST
-replaces the whole option, so `wp_seopress_update_settings` reads, deep-merges, then writes. Sections holding
-credentials (indexing, license, analytics, Pro) and the `/tools` export/import/reset routes are never called.
+replaces the whole option, so `wp_seopress_update_settings` reads, deep-merges, then writes, one update per site and
+section at a time (overlapping ones would erase each other). Sections holding credentials (indexing, license, analytics,
+Pro) and the `/tools` export/import/reset routes are never called.
 
 **Redirection** (`redirection/`): only the `/redirection/v1` redirect, bulk enable/disable, and group routes are called
 — the log, 404, settings, plugin, import, and export routes hold visitor IPs or the log feed token, and redirects are
@@ -130,7 +131,13 @@ X-WP-Total header is not exposed to tools; never label a page's size as a site t
 description ("default: full") must be the one the code applies, and a documented parameter must change the result —
 remove one the code ignores rather than keep it. SEO results are cached under `seoResultKey()` keys with
 `SEOCacheManager.ttlFor()` TTLs (seconds); a post-based tool fetches the post before the cache lookup, because the
-post's last modification is part of the key (contract: `src/cache/AGENTS.md`).
+post's last modification is part of the key; the schema key also holds the site name and description (contract:
+`src/cache/AGENTS.md`).
+
+**SEO data is never made up**: `wp_seo_generate_schema` leaves out values it does not know (author, rating, event date),
+takes the site name and URL from the site (the host name only if the login may not read the settings), and merges
+`customData` last. A Search Console API error fails the call; only an answer without rows means "no position".
+`wp_seo_get_live_data` returns the one item `postId` names, post or page.
 
 **Shared imports**: `@/client/api.js` (`WordPressClient`), `@/utils/error.js`, `@/types/wordpress.js`,
 `@/utils/validation/security.js` (`sanitizeHtml`), `@/utils/htmlText.js` (`displayTitle`, `htmlToPlainText`),
