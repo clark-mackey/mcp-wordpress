@@ -20,6 +20,8 @@ import type {
   UpdatePostRequest,
 } from "@/types/wordpress.js";
 
+const CURRENT_USER_URL = /\/wp\/v2\/users\/me\/?(?:\?|$)/;
+
 /**
  * WordPress client with intelligent caching
  */
@@ -76,9 +78,16 @@ export class CachedWordPressClient extends WordPressClient {
     const baseOptions: RequestOptions = { ...options };
     delete baseOptions.params;
 
+    const url = this.buildRequestUrl(normalizedEndpoint);
+
+    // Never cache the current user: callers use it to check that the login still works.
+    if (CURRENT_USER_URL.test(url)) {
+      return await super.request<T>(method, normalizedEndpoint, data, baseOptions);
+    }
+
     const cacheRequestOptions = {
       method,
-      url: this.buildRequestUrl(normalizedEndpoint),
+      url,
       headers: { ...(baseOptions.headers || {}) },
       params: normalizedParams,
       data,
@@ -164,7 +173,7 @@ export class CachedWordPressClient extends WordPressClient {
   }
 
   /**
-   * Get current user with session caching
+   * Get current user, never from the cache (see request())
    * Uses context=edit to ensure roles and capabilities are included
    */
   async getCurrentUser(): Promise<WordPressUser> {
@@ -422,7 +431,6 @@ export class CachedWordPressClient extends WordPressClient {
       Promise.race([op().catch(() => null), new Promise<null>((resolve) => setTimeout(() => resolve(null), ms))]);
 
     const warmupOperations = [
-      withTimeout(() => this.getCurrentUser(), 10000),
       withTimeout(() => this.getCategories(), 10000),
       withTimeout(() => this.getTags(), 10000),
       withTimeout(() => this.getSiteSettings(), 10000),

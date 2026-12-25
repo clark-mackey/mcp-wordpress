@@ -290,15 +290,56 @@ describe("CachedWordPressClient", () => {
       expect(WordPressClient.prototype.requestWithMetadata).toHaveBeenCalledTimes(2);
     });
 
-    it("should cache getCurrentUser with session settings", async () => {
-      vi.clearAllMocks();
+    it("never answers getCurrentUser from the cache, so a revoked login is noticed", async () => {
+      const requestSpy = vi
+        .spyOn(WordPressClient.prototype, "request")
+        .mockResolvedValueOnce({ id: 1, name: "Test User" })
+        .mockRejectedValueOnce(new Error("401 Unauthorized"));
 
-      const user1 = await cachedClient.getCurrentUser();
-      const user2 = await cachedClient.getCurrentUser();
+      try {
+        await expect(cachedClient.getCurrentUser()).resolves.toEqual({ id: 1, name: "Test User" });
+        await expect(cachedClient.getCurrentUser()).rejects.toThrow("401 Unauthorized");
+        expect(requestSpy).toHaveBeenCalledWith("GET", "users/me?context=edit", null, {});
+      } finally {
+        requestSpy.mockRestore();
+      }
+    });
 
-      expect(user1).toEqual(user2);
-      // Verify caching by confirming identical results returned
-      // This proves cache is working even with mocked underlying calls
+    it("sends getCurrentUser through request(), so the performance monitor sees a rejected login", async () => {
+      const ownRequest = vi.spyOn(cachedClient, "request").mockRejectedValueOnce(new Error("401 Unauthorized"));
+
+      await expect(cachedClient.getCurrentUser()).rejects.toThrow("401 Unauthorized");
+      expect(ownRequest).toHaveBeenCalledTimes(1);
+    });
+
+    it.each([
+      ["users/me"],
+      ["/users/me/"],
+      ["users/me?context=edit"],
+      ["https://test-site.com/wp-json/wp/v2/users/me?context=edit"],
+    ])("does not cache the current user requested as %s", async (endpoint) => {
+      const requestSpy = vi
+        .spyOn(WordPressClient.prototype, "request")
+        .mockResolvedValueOnce({ id: 1 })
+        .mockRejectedValueOnce(new Error("401 Unauthorized"));
+
+      try {
+        await expect(cachedClient.request("GET", endpoint)).resolves.toEqual({ id: 1 });
+        await expect(cachedClient.request("GET", endpoint)).rejects.toThrow("401 Unauthorized");
+      } finally {
+        requestSpy.mockRestore();
+      }
+    });
+
+    it("keeps query params on an uncached current-user request", async () => {
+      const requestSpy = vi.spyOn(WordPressClient.prototype, "request").mockResolvedValueOnce({ id: 1 });
+
+      try {
+        await cachedClient.request("GET", "users/me", null, { params: { context: "edit" } });
+        expect(requestSpy).toHaveBeenCalledWith("GET", "users/me?context=edit", null, {});
+      } finally {
+        requestSpy.mockRestore();
+      }
     });
 
     it("should cache categories with semi-static settings", async () => {
@@ -468,7 +509,7 @@ describe("CachedWordPressClient", () => {
 
     it("should handle cache warming errors gracefully", async () => {
       // Mock one of the warmup methods to fail
-      vi.spyOn(cachedClient, "getCurrentUser").mockRejectedValueOnce(new Error("User fetch failed"));
+      vi.spyOn(cachedClient, "getCategories").mockRejectedValueOnce(new Error("Categories fetch failed"));
 
       // Should not throw error
       await expect(cachedClient.warmCache()).resolves.not.toThrow();

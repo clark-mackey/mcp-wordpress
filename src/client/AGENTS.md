@@ -57,7 +57,9 @@ genuinely untyped error (e.g. a raw network `Error`) gets wrapped, with the code
 `preserveToolError()` (`src/utils/error.ts`) when rewrapping a caught client error with an operation-specific message,
 for the same reason — a plain `throw new Error(...)` silently discards this metadata.
 
-**Subclasses**: `CachedWordPressClient` (transparent GET caching + write-invalidation via `src/cache/`),
+**Subclasses**: `CachedWordPressClient` (transparent GET caching + write-invalidation via `src/cache/`; except
+`GET users/me`, which `request()` always sends to WordPress because the auth tools use it to check that the login still
+works; `getCurrentUser()` must go through `this.request()`, not `super`, or the performance monitor misses it),
 `SEOWordPressClient` (Yoast/RankMath metadata), `MockWordPressClient` (tests/CI, no live WP backend).
 
 ## Work Guidance
