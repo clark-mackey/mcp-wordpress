@@ -28,6 +28,20 @@ describe("MetaGenerator", () => {
     expect(result.description).toBe("Don’t miss it.");
   });
 
+  it("preserves encoded markup as text and decodes entities once in generated and supplied metadata", async () => {
+    const post = { id: 1, title: { rendered: "Using &lt;select&gt; controls" },
+      content: { rendered: "<p>Body</p>" }, excerpt: { rendered: "<p>Use &lt;select&gt; &amp;amp; controls.</p>" },
+      link: "https://example.test/", status: "publish" };
+    const generated = await generator.generateMetadata(post, {});
+    expect(generated.title).toBe("Using <select> controls");
+    expect(generated.description).toBe("Use <select> &amp; controls.");
+    const supplied = await generator.generateMetadata(post, {
+      title: "Using &lt;select&gt; controls", description: "Use &lt;select&gt; &amp;amp; controls.",
+    });
+    expect(supplied.title).toBe("Using <select> controls");
+    expect(supplied.description).toBe("Use <select> &amp; controls.");
+  });
+
   describe("Basic functionality", () => {
     it("should be instantiable", () => {
       expect(generator).toBeDefined();

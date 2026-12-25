@@ -335,6 +335,9 @@ export class SEOTools {
 
     return await siteLogger.time("Perform site audit", async () => {
       try {
+        if (params.auditType === "performance") {
+          throw new Error("Performance is not checked by the site audit; use a performance measurement tool.");
+        }
         const cacheKey = seoResultKey("audit", { ...params, auditType: params.auditType || "full" });
         const cached = await this.getCachedResult(cacheKey);
         if (cached && (!params.force as boolean)) {

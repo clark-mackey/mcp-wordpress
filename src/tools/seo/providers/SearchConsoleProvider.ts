@@ -55,7 +55,9 @@ export class SearchConsoleProvider {
     const prefixes = properties.filter((property) => {
       try {
         const url = new URL(property);
-        return url.origin === site.origin && site.pathname.startsWith(url.pathname);
+        const prefix = url.pathname.replace(/\/+$/, "") || "/";
+        return url.origin === site.origin &&
+          (prefix === "/" || site.pathname === prefix || site.pathname.startsWith(`${prefix}/`));
       } catch {
         return false;
       }

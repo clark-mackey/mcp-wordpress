@@ -31,6 +31,13 @@ describe("Search Console property selection", () => {
     await expect(provider.resolvePropertyUrl("https://other.test/")).rejects.toThrow("No Search Console property");
   });
 
+  it("matches a prefix without a trailing slash but not a sibling path", async () => {
+    const sites = vi.fn().mockResolvedValue({ data: { siteEntry: [{ siteUrl: "https://example.test/blog/" }] } });
+    const provider = new SearchConsoleProvider("", "", "", { sites: { list: sites } });
+    expect(await provider.resolvePropertyUrl("https://example.test/blog")).toBe("https://example.test/blog/");
+    await expect(provider.resolvePropertyUrl("https://example.test/blogger")).rejects.toThrow("No Search Console property");
+  });
+
   it("applies the requested page to the query", async () => {
     const query = vi.fn().mockResolvedValue({ data: { rows: [] } });
     await makeProvider(query).getPositions(SITE_URL, ["seo"], `${SITE_URL}page/`);

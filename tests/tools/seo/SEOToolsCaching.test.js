@@ -207,10 +207,6 @@ describe("auditType selects the audit sections", () => {
       "content",
       { includeTechnical: false, includeArchitecture: false, includeContent: true, includePerformance: false },
     ],
-    [
-      "performance",
-      { includeTechnical: false, includeArchitecture: false, includeContent: false, includePerformance: true },
-    ],
   ])("auditType %s", async (auditType, expected) => {
     await audit(auditType);
     expect(sections).toEqual(expected);
@@ -219,6 +215,14 @@ describe("auditType selects the audit sections", () => {
 
 describe("wp_seo_site_audit schema", () => {
   const { properties } = performSiteAuditTool.inputSchema;
+
+  it("rejects a performance-only audit before consulting or populating the cache", async () => {
+    const tools = new SEOTools();
+    const cache = vi.spyOn(tools, "getCachedResult");
+    await expect(tools.performSiteAudit({}, { auditType: "performance" })).rejects.toThrow(/performance.*not.*checked/i);
+    expect(cache).not.toHaveBeenCalled();
+    expect(properties.auditType.enum).not.toContain("performance");
+  });
 
   it("enforces the documented maxPages range", () => {
     expect(properties.maxPages).toMatchObject({ minimum: 1, maximum: 100 });

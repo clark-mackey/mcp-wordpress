@@ -229,15 +229,15 @@ export const suggestInternalLinksTool: Tool = {
 export const performSiteAuditTool: Tool = {
   name: "wp_seo_site_audit",
   description:
-    "Perform comprehensive SEO audit of the WordPress site including technical, content, and performance analysis",
+    "Audit WordPress technical SEO, content, and site architecture. Performance is not measured.",
   inputSchema: {
     type: "object",
     properties: {
       auditType: {
         type: "string",
-        enum: ["technical", "content", "performance", "full"],
+        enum: ["technical", "content", "full"],
         description:
-          "Audit sections to run: technical (including site architecture), content, performance, or full for all " +
+          "Audit sections to run: technical (including site architecture), content, or full for all " +
           "of them (default: full)",
       },
       maxPages: {

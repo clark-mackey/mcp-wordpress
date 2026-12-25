@@ -82,10 +82,10 @@ export class MetaGenerator {
       const focusKeyword = params.focusKeywords?.[0] || "";
 
       // Generate title tag
-      const title = typeof params.title === "string" ? params.title : await this.generateTitle(post, content, focusKeyword, options);
+      const title = typeof params.title === "string" ? htmlToPlainText(params.title) : await this.generateTitle(post, content, focusKeyword, options);
 
       // Generate meta description
-      const description = typeof params.description === "string" ? params.description : await this.generateDescription(post, content, focusKeyword, options);
+      const description = typeof params.description === "string" ? htmlToPlainText(params.description) : await this.generateDescription(post, content, focusKeyword, options);
 
       // Generate OpenGraph metadata
       const openGraph = await this.generateOpenGraph(post, title, description, options);
@@ -377,7 +377,7 @@ export class MetaGenerator {
       });
     }
 
-    // Remove any potential script tags or HTML
+    // Values are already plain text; do not parse decoded angle brackets as HTML again.
     metadata.title = this.sanitizeText(metadata.title);
     metadata.description = this.sanitizeText(metadata.description);
   }
@@ -623,14 +623,13 @@ export class MetaGenerator {
     while (result !== previous) {
       previous = result;
       result = result
-        .replace(/<[^>]*>/g, "") // Remove HTML tags
         .replace(/javascript\s*:/gi, "") // Remove javascript: urls
         .replace(/data\s*:/gi, "") // Remove data: urls
         .replace(/vbscript\s*:/gi, "") // Remove vbscript: urls
         .replace(/on\w+\s*=/gi, ""); // Remove event handlers
     }
 
-    return htmlToPlainText(result);
+    return result.trim();
   }
 }
 

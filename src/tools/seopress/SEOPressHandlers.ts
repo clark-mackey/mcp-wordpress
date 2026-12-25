@@ -585,25 +585,29 @@ export async function handleListIssues(client: WordPressClient, params: Params):
     const found: string[] = [];
     const unreadable: string[] = [];
     let fallbackReads = 0;
-    let stopped = false;
+    let stopped: string | undefined;
     let scanned = 0;
     scan: for (const base of bases) {
       for (let page = 1; ; page++) {
+        if (found.length >= maxItems || scanned >= 1000) {
+          stopped = found.length >= maxItems ? `match limit (${maxItems})` : "1000 scanned items";
+          break scan;
+        }
         const endpoint = `${base}?status=${encodeURIComponent(status)}&per_page=100&page=${page}&context=edit&_fields=id,title,link,meta`;
         const response = await client.requestWithMetadata<ListedItem[]>("GET", uncachedUrl(endpoint), null, NO_CACHE);
         assertNotPageCached(response.headers, endpoint);
         const items = Array.isArray(response.data) ? response.data : [];
         for (const item of items) {
           if (found.length >= maxItems || scanned >= 1000) {
-            stopped = true;
+            stopped = found.length >= maxItems ? `match limit (${maxItems})` : "1000 scanned items";
             break scan;
           }
           const meta = item.meta ?? {};
           const needsRead = issue === "noindex"
             ? !("_seopress_robots_index" in meta)
             : !("_seopress_titles_title" in meta && "_seopress_titles_desc" in meta);
-          if (needsRead && fallbackReads >= 50) {
-            stopped = true;
+          if (needsRead && fallbackReads >= 200) {
+            stopped = "200 fallback reads";
             break scan;
           }
           if (needsRead) fallbackReads++;
@@ -629,7 +633,7 @@ export async function handleListIssues(client: WordPressClient, params: Params):
     return (
       `**SEOPress ${issue.replace(/_/g, " ")}: ${found.length}${found.length >= maxItems ? "+" : ""} of ${scanned} scanned ${status} items** ` +
       `(${bases.join(", ")})\n\n${found.join("\n") || "(none)"}${note}` +
-      (stopped ? "\n\nScan stopped early (match limit, 1000 items, or 50 fallback reads reached)." : "") +
+      (stopped ? `\n\nScan stopped early: ${stopped} reached; later items were not checked.` : "") +
       (unreadable.length ? `\n\nUnreadable items:\n${unreadable.join("\n")}` : "")
     );
   });
@@ -716,7 +720,10 @@ export async function handleUpdateSettings(client: WordPressClient, params: Para
     // existing key; a partial body would erase the settings it leaves out.
     const expected = mergeSettings(current, changes);
     await client.post(seopressUrl(client, path), expected);
-    const stored = await verifyAfterWrite(() => read<unknown>(client, path), current);
+    const previousChanges = Object.fromEntries(
+      changedPaths(changes).map((leaf) => [leaf.join("."), valueAt(current, leaf)]),
+    );
+    const stored = await verifyAfterWrite(() => read<unknown>(client, path), previousChanges);
 
     const lines: string[] = [];
     const mismatches: string[] = [];
