@@ -6,6 +6,10 @@ import { vi } from "vitest";
 import { TaxonomyTools } from "../../dist/tools/taxonomies.js";
 import { CommentTools } from "../../dist/tools/comments.js";
 import { UserTools } from "../../dist/tools/users.js";
+import { PageTools } from "../../dist/tools/pages.js";
+import { MediaTools } from "../../dist/tools/media.js";
+import { SiteTools } from "../../dist/tools/site.js";
+import { handleListPosts } from "../../dist/tools/posts/PostHandlers.js";
 import { CacheTools } from "../../dist/tools/cache.js";
 import { CachedWordPressClient } from "../../dist/client/CachedWordPressClient.js";
 import { SecurityConfig } from "../../dist/security/SecurityConfig.js";
@@ -89,6 +93,130 @@ describe("wp_list_comments output", () => {
     const text = await new CommentTools().handleListComments(client, {});
 
     expect(text).toContain("`page=2`");
+  });
+});
+
+// Regression: these lists printed "Found 10 ..." for a full default page, as if nothing else existed.
+describe("page, media and user lists that fill a page", () => {
+  const pages = (count) =>
+    Array.from({ length: count }, (_, i) => ({
+      id: i + 1,
+      title: { rendered: `Page ${i + 1}` },
+      status: "publish",
+      link: `https://x.example/${i + 1}`,
+      modified: "2024-01-01T00:00:00",
+    }));
+  const media = (count) =>
+    Array.from({ length: count }, (_, i) => ({
+      id: i + 1,
+      title: { rendered: `File ${i + 1}` },
+      mime_type: "image/png",
+      source_url: `https://x.example/${i + 1}.png`,
+    }));
+  const users = (count) =>
+    Array.from({ length: count }, (_, i) => ({ id: i + 1, name: `U${i + 1}`, slug: `u${i + 1}` }));
+
+  const lists = [
+    ["wp_list_pages", new PageTools(), "getPages", pages],
+    ["wp_list_media", new MediaTools(), "getMedia", media],
+    ["wp_list_users", new UserTools(), "getUsers", users],
+  ];
+
+  it.each(lists)("%s ends a full page with the next-page note", async (name, instance, method, items) => {
+    const { handler } = toolByName(instance, name);
+
+    const byDefault = await handler({ [method]: vi.fn().mockResolvedValue(items(10)) }, {});
+    const explicit = await handler({ [method]: vi.fn().mockResolvedValue(items(20)) }, { per_page: 20, page: 3 });
+
+    expect(byDefault.endsWith(pageHint(10, {}))).toBe(true);
+    expect(explicit.endsWith(pageHint(20, { per_page: 20, page: 3 }))).toBe(true);
+  });
+
+  it.each(lists)("%s adds no note to a page that is not full", async (name, instance, method, items) => {
+    const text = await toolByName(instance, name).handler({ [method]: vi.fn().mockResolvedValue(items(9)) }, {});
+
+    expect(text).not.toContain("more may exist");
+  });
+
+  it("wp_list_users keeps the note on the streaming path (more than 30 users)", async () => {
+    const { handler } = toolByName(new UserTools(), "wp_list_users");
+
+    const full = await handler({ getUsers: vi.fn().mockResolvedValue(users(40)) }, { per_page: 40 });
+    const notFull = await handler({ getUsers: vi.fn().mockResolvedValue(users(40)) }, { per_page: 100 });
+
+    expect(full).toContain("`page=2`");
+    expect(notFull).not.toContain("more may exist");
+  });
+
+  it("wp_list_users labels the count as this page's size, not the site total", async () => {
+    const { handler } = toolByName(new UserTools(), "wp_list_users");
+
+    const text = await handler({ getUsers: vi.fn().mockResolvedValue(users(10)) }, {});
+
+    expect(text).toContain("**Users Summary**: 10 on this page");
+    expect(text).not.toContain("total users");
+  });
+});
+
+describe("wp_search_site result cap", () => {
+  const results = (count) =>
+    Array.from({ length: count }, (_, i) => ({
+      id: i + 1,
+      title: `R${i + 1}`,
+      url: `https://x.example/${i + 1}`,
+      type: "post",
+      subtype: "post",
+    }));
+  const search = (count) =>
+    new SiteTools().handleSearchSite({ search: vi.fn().mockResolvedValue(results(count)) }, { term: "r" });
+
+  it("says more may exist when the page is full, without naming inputs the tool does not accept", async () => {
+    const text = await search(10);
+
+    expect(text).toContain("more may exist");
+    expect(text).not.toMatch(/`(per_)?page/);
+  });
+
+  it("adds no note below the cap", async () => {
+    expect(await search(9)).not.toContain("more may exist");
+  });
+});
+
+// Regression: the streaming formatter printed titles only, so a large list could not be acted on.
+describe("large lists keep the fields needed to act on an item", () => {
+  it("prints every post ID and link above 50 posts", async () => {
+    const posts = Array.from({ length: 51 }, (_, i) => ({
+      id: 1000 + i,
+      title: { rendered: `Post ${i}` },
+      excerpt: { rendered: "" },
+      status: "publish",
+      date: "2024-01-01T00:00:00",
+      link: `https://x.example/post-${i}/`,
+    }));
+
+    const text = await handleListPosts({ getPosts: vi.fn().mockResolvedValue(posts) }, { per_page: 100 });
+
+    for (const post of posts) {
+      expect(text).toContain(`ID ${post.id}: **${post.title.rendered}**\n`);
+      expect(text).toContain(`${post.link}\n`);
+    }
+  });
+
+  it("prints every user ID above 30 users, and roles when WordPress returned them", async () => {
+    const users = Array.from({ length: 31 }, (_, i) => ({
+      id: 500 + i,
+      name: `User ${i}`,
+      slug: `user${i}`,
+      ...(i === 0 ? { roles: ["editor", "author"] } : {}),
+    }));
+
+    const text = await new UserTools().handleListUsers({ getUsers: vi.fn().mockResolvedValue(users) }, {});
+
+    for (const user of users) {
+      expect(text).toContain(`ID ${user.id}: **${user.name}**\n`);
+    }
+    expect(text).toContain("Roles: editor, author\n");
+    expect(text.match(/Roles:/g)).toHaveLength(1);
   });
 });
 

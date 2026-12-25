@@ -175,7 +175,7 @@ describe("UserTools", () => {
 
       expect(mockClient.getUsers).toHaveBeenCalledWith({});
       expect(typeof result).toBe("string");
-      expect(result).toContain("**Users Summary**: 3 total users");
+      expect(result).toContain("**Users Summary**: 3 on this page");
       expect(result).toContain("John Doe");
       expect(result).toContain("Jane Smith");
       expect(result).toContain("Bob Wilson");

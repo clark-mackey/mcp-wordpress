@@ -310,12 +310,17 @@ export class StreamingUtils {
       // Type-safe property access
       const itemObj = item as Record<string, unknown>;
       const title = itemObj.title || itemObj.name || (itemObj.content as string)?.substring(0, 50) || "Item";
-      response += `${index + 1}. **${title}**\n`;
+      const idLabel = itemObj.id != null ? `ID ${itemObj.id}: ` : "";
+      response += `${index + 1}. ${idLabel}**${title}**\n`;
 
       if (itemObj.excerpt) response += `   📝 ${itemObj.excerpt}\n`;
       if (itemObj.email) response += `   📧 ${itemObj.email}\n`;
+      if (Array.isArray(itemObj.roles) && itemObj.roles.length > 0) {
+        response += `   🎭 Roles: ${itemObj.roles.join(", ")}\n`;
+      }
       if (itemObj.status) response += `   🏷️ Status: ${itemObj.status}\n`;
       if (itemObj.date) response += `   📅 Date: ${itemObj.date}\n`;
+      if (itemObj.link) response += `   🔗 Link: ${itemObj.link}\n`;
 
       response += "\n";
     });

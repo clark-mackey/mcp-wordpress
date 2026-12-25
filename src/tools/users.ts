@@ -3,7 +3,7 @@ import type { MCPToolSchema } from "@/types/mcp.js";
 import { CreateUserRequest, UpdateUserRequest, UserQueryParams } from "@/types/wordpress.js";
 import { preserveToolError } from "@/utils/error.js";
 import { WordPressDataStreamer, StreamingUtils, StreamingResult } from "@/utils/streaming.js";
-import { parseId, toolParams } from "./params.js";
+import { pageHint, parseId, toolParams } from "./params.js";
 
 /**
  * Provides tools for managing users on a WordPress site.
@@ -180,7 +180,7 @@ export class UserTools {
           streamResults.push(result);
         }
 
-        return StreamingUtils.formatStreamingResponse(streamResults, "users");
+        return StreamingUtils.formatStreamingResponse(streamResults, "users") + pageHint(users.length, { ...params });
       }
 
       // Enhanced user information with comprehensive details
@@ -198,7 +198,7 @@ export class UserTools {
       );
 
       const metadata = [
-        `👥 **Users Summary**: ${userCount} total users`,
+        `👥 **Users Summary**: ${userCount} on this page`,
         `🌐 **Source**: ${siteUrl}`,
         // WordPress omits `roles` unless the caller may list/edit users; say so rather than print nothing.
         `📊 **Roles Distribution**: ${
@@ -238,7 +238,8 @@ export class UserTools {
               `  📝 Description: ${description}`
             );
           })
-          .join("\n\n");
+          .join("\n\n") +
+        pageHint(users.length, { ...params });
       return content;
     } catch (_error) {
       preserveToolError("Failed to list users", _error);
