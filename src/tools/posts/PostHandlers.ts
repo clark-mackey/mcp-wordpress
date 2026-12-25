@@ -7,6 +7,7 @@
  */
 
 import { WordPressClient } from "@/client/api.js";
+import { WordPressAPIError } from "@/types/client.js";
 import { CreatePostRequest, PostQueryParams, PostStatus, UpdatePostRequest, WordPressPost } from "@/types/wordpress.js";
 import { isPermissionError, preserveToolError } from "@/utils/error.js";
 import { ErrorHandlers } from "@/utils/enhancedError.js";
@@ -14,6 +15,12 @@ import { validateId, validatePaginationParams, validatePostParams } from "@/util
 import { countWords, displayTitle, htmlToPlainText } from "@/utils/htmlText.js";
 import { WordPressDataStreamer, StreamingUtils, StreamingResult } from "@/utils/streaming.js";
 import { ContentViewOptions, contentView, formatModified, wantsContentView } from "../format.js";
+
+/** A typed error of another status is never "not found", even when the page text it quotes contains "404". */
+function isNotFoundError(error: unknown): boolean {
+  if (error instanceof WordPressAPIError && error.statusCode !== 404) return false;
+  return error instanceof Error && error.message.includes("404");
+}
 
 export function buildListParams(params: PostQueryParams): PostQueryParams {
   if (!params || typeof params !== "object") {
@@ -428,7 +435,7 @@ export async function handleUpdatePost(
 
     return response;
   } catch (_error) {
-    if (_error instanceof Error && _error.message.includes("404")) {
+    if (isNotFoundError(_error)) {
       return `Post with ID ${params.id} not found. Please verify the ID and try again.`;
     }
     preserveToolError("Failed to update post", _error);
@@ -464,7 +471,7 @@ export async function handleDeletePost(
       return `Failed to delete post with ID ${params.id}. It may not exist or you may not have permission.`;
     }
   } catch (_error) {
-    if (_error instanceof Error && _error.message.includes("404")) {
+    if (isNotFoundError(_error)) {
       return `Post with ID ${params.id} not found. Please verify the ID and try again.`;
     }
     preserveToolError("Failed to delete post", _error);

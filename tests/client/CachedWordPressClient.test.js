@@ -419,6 +419,16 @@ describe("CachedWordPressClient", () => {
       expect(secondRead.title.rendered).toBe("Updated Title");
     });
 
+    it("reads settings again after an update, which WordPress takes as a POST", async () => {
+      await cachedClient.getSiteSettings();
+      const readsBefore = WordPressClient.prototype.requestWithMetadata.mock.calls.length;
+
+      await cachedClient.updateSiteSettings({ title: "New" });
+
+      await cachedClient.getSiteSettings();
+      expect(WordPressClient.prototype.requestWithMetadata.mock.calls.length).toBe(readsBefore + 1);
+    });
+
     it("drops cached reads after a write with an unreadable answer, since it may have been saved", async () => {
       await cachedClient.getPost(1);
       const readsBefore = WordPressClient.prototype.requestWithMetadata.mock.calls.length;
