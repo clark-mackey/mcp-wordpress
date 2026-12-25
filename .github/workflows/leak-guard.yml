@@ -3,12 +3,16 @@ name: Leak Guard
 # Fails a change that contains deployment-specific terms. The term list is the LEAK_TERMS repository secret (one term
 # per line) and is never printed; see scripts/check-leak-terms.cjs.
 #
-# pull_request_target runs this base-branch workflow and scanner for every pull request, including ones from forks,
-# with the secret available. The pull request's commits are only fetched and read by git; none of its code runs. Do not
-# add a step that checks out, installs or executes the pull request's files.
+# Uses pull_request because GitHub blocks pull_request_target by default in public repositories. The secret reaches
+# pull requests from this repository's own branches. It does not reach ones from forks, or from Dependabot unless
+# LEAK_TERMS is also a Dependabot secret: those fail here instead of passing unscanned. To accept a fork's change, a
+# maintainer reviews it and pushes it to a branch in this repository.
+#
+# The scanner comes from the base branch, and the pull request's commits are only fetched and read by git. Do not add a
+# step that checks out, installs or executes the pull request's files.
 
 on:
-  pull_request_target:
+  pull_request:
     types: [opened, synchronize, reopened, edited]
   push:
     branches: [main]
@@ -28,7 +32,7 @@ jobs:
           persist-credentials: false
 
       - name: Fetch pull request commits
-        if: github.event_name == 'pull_request_target'
+        if: github.event_name == 'pull_request'
         env:
           PR_NUMBER: ${{ github.event.pull_request.number }}
           REPO_URL: ${{ github.server_url }}/${{ github.repository }}
