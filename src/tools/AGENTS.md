@@ -85,8 +85,9 @@ disabled, never deleted. Create and update rebuild the whole redirect, so update
 only plain URL redirects (match `url`, action `url`) are written. Writes refuse a source another redirect handles
 (case-insensitive, trailing slash ignored) and loops, then read the redirect back by ID (a title matches as sent, or
 once the stored HTML entities are decoded). The create route answers with a list page, so the new redirect is the one
-whose ID exceeds the newest ID read before creating. `wp_redirection_check_redirect` uses global `fetch` without
-credentials (`redirect: "manual"`), never the client.
+whose ID exceeds the newest ID read before creating; when several do (another redirect was added in between), it is the
+one with the requested source. `wp_redirection_check_redirect` uses global `fetch` without credentials
+(`redirect: "manual"`), never the client.
 
 **Rendered fields are HTML**: WordPress returns `title.rendered`, `excerpt.rendered` and `caption.rendered`
 entity-encoded (`Q&#038;A`); excerpts and captions come wrapped in `<p>`, titles can contain inline markup. The post,

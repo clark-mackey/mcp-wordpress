@@ -257,8 +257,8 @@ export function sanitizeHtml(html: string): string {
     }
   }
 
-  // Final cleanup: normalize whitespace
-  return result.replace(/\s+/g, " ").trim();
+  // Final cleanup: normalize whitespace, keeping line breaks (WordPress turns them into paragraphs)
+  return result.replace(/[^\S\r\n]+/g, " ").trim();
 }
 
 /**

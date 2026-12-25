@@ -236,6 +236,12 @@ describe("Enhanced HTML Sanitization Security Tests", () => {
       const result = sanitizeHtml(messy);
       expect(result).toBe("<p> Multiple spaces </p>");
     });
+
+    test("should keep line breaks while collapsing other whitespace", () => {
+      expect(sanitizeHtml("\n First  line\t one\n\nSecond\u00a0 line\r\nThird \n")).toBe(
+        "First line one\n\nSecond line\r\nThird",
+      );
+    });
   });
 
   describe("Complex Attack Scenarios", () => {

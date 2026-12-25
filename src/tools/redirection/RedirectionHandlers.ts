@@ -382,10 +382,13 @@ export async function handleCreateRedirect(client: WordPressClient, params: Para
     const newestBefore = Number((await listRedirects(client, {}, 0, 5)).items[0]?.id ?? 0);
 
     const response = asPage<Redirect>(await client.post<unknown>(redirectionUrl(client, "redirect"), payload(wanted)));
-    const created = response.items.filter((item) => Number(item.id) > newestBefore);
+    const newer = response.items.filter((item) => Number(item.id) > newestBefore);
+    // Another redirect can be added in between; the source tells them apart. A lone new redirect is not
+    // filtered, so one stored with an altered source is still reported by ID below.
+    const created = newer.length > 1 ? newer.filter((item) => sourceKey(item.url) === sourceKey(url)) : newer;
     if (created.length !== 1) {
       throw new Error(
-        `Redirection answered without ${created.length === 0 ? "a new redirect" : "a single new redirect"}. ` +
+        `Redirection answered without ${newer.length === 0 ? "a new redirect" : "a single new redirect"}. ` +
           "Check the redirects list before retrying, so the redirect is not added twice.",
       );
     }

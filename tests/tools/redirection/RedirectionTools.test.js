@@ -282,6 +282,38 @@ describe("RedirectionTools", () => {
       );
     });
 
+    describe("when another redirect is added between the read and the create", () => {
+      const addBeforeSaving = (fields) => {
+        const post = client.post.getMockImplementation();
+        client.post.mockImplementation(async (url, body) => {
+          state.items.push(redirect({ id: state.nextId++, ...fields }));
+          return post(url, body);
+        });
+      };
+
+      it("verifies the one with the requested source", async () => {
+        addBeforeSaving({ url: "/unrelated/", action_data: { url: "/z/" } });
+        await expect(
+          run("wp_redirection_create_redirect", { source: "/caf%C3%A9/", target: "/cafe/" }),
+        ).resolves.toContain("Redirect 21 created and verified: #21 /café/ 301 → /cafe/");
+      });
+
+      it("fails when both have the requested source", async () => {
+        addBeforeSaving({ url: "/x/", action_data: { url: "/z/" } });
+        await expect(run("wp_redirection_create_redirect", { source: "/x/", target: "/y/" })).rejects.toThrow(
+          /without a single new redirect.*Check the redirects list before retrying/,
+        );
+      });
+
+      it("fails when neither has the requested source", async () => {
+        addBeforeSaving({ url: "/unrelated/" });
+        state.alterOnSave = (item) => ({ ...item, url: "/altered/" });
+        await expect(run("wp_redirection_create_redirect", { source: "/x/", target: "/y/" })).rejects.toThrow(
+          /without a single new redirect/,
+        );
+      });
+    });
+
     it("validates source, target, code, and group before saving", async () => {
       await expect(
         run("wp_redirection_create_redirect", { source: "https://other.example/x", target: "/y/" }),
