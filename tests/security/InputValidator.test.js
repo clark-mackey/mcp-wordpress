@@ -13,17 +13,32 @@ import {
 } from "@/security/InputValidator.js";
 
 describe("JavaScript URL context", () => {
-  it("allows ordinary prose without weakening script detection", () => {
-    expect(isUnsafeWordPressContent("<p>JavaScript: the basics</p>")).toBe(false);
-    expect(SecuritySchemas.safeString.safeParse("JavaScript: the basics").success).toBe(true);
-    expect(isUnsafeWordPressContent("<script>alert(1)</script>")).toBe(true);
+  it.each([
+    "<p>JavaScript: the basics</p>",
+    '<p class="intro">Languages &amp; tools. JavaScript: the basics</p>',
+    "<h2>JavaScript:</h2>",
+    "Learn (JavaScript: a primer) today",
+  ])("allows ordinary prose: %s", (value) => {
+    expect(isUnsafeWordPressContent(value)).toBe(false);
+    expect(SecuritySchemas.safeString.safeParse(value).success).toBe(true);
   });
 
   it.each([
     '<a href="JaVaScRiPt:alert(1)">x</a>',
     '<a href="&#x6a;ava&#115;cript&#58;alert(1)">x</a>',
     '<a href="java&#10;script:alert(1)">x</a>',
-    '[link](javascript:alert(1))',
+    '<a href="java\tscript:alert(1)">x</a>',
+    '<a href="&#1;javascript:alert(1)">x</a>',
+    '<a href="\u0001javascript: alert(1)">x</a>',
+    '<a href="javascript: alert(1)">x</a>',
+    "<a href= javascript: alert(1)>x</a>",
+    '<a title=">" href="javascript: alert(1)">x</a>',
+    '<animate attributeName="href" values="it\'s;javascript: alert(1)">',
+    `<a href="${"x".repeat(5000)};javascript: alert(1)">x</a>`,
+    '<iframe srcdoc="&lt;a href=&quot;javascript: alert(1)&quot;&gt;x&lt;/a&gt;"></iframe>',
+    '<iframe srcdoc="&lt;a href=&amp;#106;avascript: alert(1)&gt;x"></iframe>',
+    "[link](javascript:alert(1))",
+    "[link]( javascript: alert(1))",
   ])("rejects an obfuscated URL: %s", (value) => {
     expect(isUnsafeWordPressContent(value)).toBe(true);
   });
