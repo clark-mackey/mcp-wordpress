@@ -25,9 +25,10 @@ WordPress terms have no trash, so the client's default `force=false` is always r
 `getTools(): { name, description, inputSchema, handler }[]`. `ToolRegistry.registerAllTools()` instantiates every class
 (some, like `CacheTools`/`PerformanceTools`, take the `wordpressClients` map in their constructor), converts each
 `inputSchema` to a strict Zod object at runtime (an undeclared argument fails the call with the accepted names, never a
-silent drop; the cached tools/list schema says `additionalProperties: false`), auto-injects a `site` parameter in
-multi-site mode, and wraps handlers in try/catch for auth-error/`EnhancedError` handling. A new tool must satisfy this
-contract to be picked up.
+silent drop; the cached tools/list schema says `additionalProperties: false`), auto-injects a `site` parameter
+(advertised as required with multiple sites and no default, but optional in the Zod schema so a call without it gets the
+list of configured sites), and wraps handlers in try/catch for auth-error/`EnhancedError` handling. A new tool must
+satisfy this contract to be picked up.
 
 **File pattern**: multiple tools per file, grouped by resource — not file-per-tool. Newer/larger categories (`posts/`,
 `seo/`, `performance/`, `seopress/`, `redirection/`) split into `*ToolDefinitions.ts` (schemas) + `*Handlers.ts`
@@ -126,6 +127,10 @@ post's last modification is part of the key (contract: `src/cache/AGENTS.md`).
 **Auth tool isolation**: `wp_switch_auth_method` must never mutate the shared per-site `WordPressClient` instance stored
 by the server for later tool invocations. When validating alternate credentials, verify them with an isolated throwaway
 client and leave the shared client/config/cache untouched.
+
+**Auth checks are live**: `wp_test_auth` and `wp_get_auth_status` read `users/me` once through
+`client.requestWithMetadata()`, which bypasses the GET cache. Don't use `ping()` or `getCurrentUser()` there: cached
+answers report a revoked login as working, and a second request can use up the 10-second limit.
 
 **Performance and cache output** (`performance/`, `cache.ts`): scope labels, hit-rate formatting, history windows and
 alert-number rounding are contracts in `src/performance/AGENTS.md` — read it before editing these files.

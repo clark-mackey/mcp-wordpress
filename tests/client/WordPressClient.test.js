@@ -520,6 +520,47 @@ describe("WordPressClient", () => {
       expect(earlyBreakError.message).toContain("Request failed after 1 attempt:");
     });
 
+    it("includes the network error code that fetch keeps in error.cause", async () => {
+      mockFetch.mockRejectedValue(
+        new TypeError("fetch failed", { cause: Object.assign(new Error(""), { code: "ECONNREFUSED" }) }),
+      );
+
+      const error = await client.get("posts").catch((e) => e);
+
+      expect(error.message).toBe("Request failed after 1 attempt: fetch failed (ECONNREFUSED)");
+    });
+
+    it("keeps the HTTP status when users/me answers with a page instead of JSON", async () => {
+      mockFetch.mockResolvedValue({
+        ok: true,
+        status: 200,
+        headers: new Map([["content-type", "text/html"]]),
+        arrayBuffer: vi.fn().mockResolvedValue(utf8Buf("<html>Login</html>")),
+      });
+
+      const error = await client.requestWithMetadata("GET", "users/me?context=edit").catch((e) => e);
+
+      expect(error.message).toContain("Invalid JSON response");
+      // Without a status, wp_test_auth would call a site that answered unreachable
+      expect(error.statusCode).toBe(200);
+    });
+
+    it("cuts a non-JSON error page short instead of putting all of it in the message", async () => {
+      mockFetch.mockResolvedValue({
+        ok: false,
+        status: 401,
+        statusText: "Unauthorized",
+        headers: new Map([["content-type", "text/html"]]),
+        arrayBuffer: vi.fn().mockResolvedValue(utf8Buf(`<h1>Blocked by firewall</h1>${"x".repeat(5000)}`)),
+      });
+
+      const error = await client.get("posts").catch((e) => e);
+
+      expect(error.statusCode).toBe(401);
+      expect(error.message).toContain("Blocked by firewall");
+      expect(error.message).toHaveLength(500);
+    });
+
     it("does not retry a POST after an ambiguous network failure (avoids duplicate mutation)", async () => {
       // Simulates: the server actually processed the POST, but the connection
       // reset before the client saw the response. Retrying here would risk
