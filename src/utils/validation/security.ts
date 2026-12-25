@@ -251,9 +251,15 @@ export function sanitizeHtml(html: string): string {
         i++;
       }
     } else {
-      // Regular text content
-      result += escapeHtmlChar(html[i]);
-      i++;
+      // Preserve existing entities; bare ampersands still need escaping.
+      const entity = html[i] === "&" ? /^&(?:#[0-9]+|#x[0-9a-f]+|[a-z][a-z0-9]+);/i.exec(html.slice(i)) : null;
+      if (entity) {
+        result += entity[0];
+        i += entity[0].length;
+      } else {
+        result += escapeHtmlChar(html[i]);
+        i++;
+      }
     }
   }
 

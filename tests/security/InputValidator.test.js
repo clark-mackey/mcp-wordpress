@@ -12,6 +12,23 @@ import {
   isUnsafeWordPressContent,
 } from "@/security/InputValidator.js";
 
+describe("JavaScript URL context", () => {
+  it("allows ordinary prose without weakening script detection", () => {
+    expect(isUnsafeWordPressContent("<p>JavaScript: the basics</p>")).toBe(false);
+    expect(SecuritySchemas.safeString.safeParse("JavaScript: the basics").success).toBe(true);
+    expect(isUnsafeWordPressContent("<script>alert(1)</script>")).toBe(true);
+  });
+
+  it.each([
+    '<a href="JaVaScRiPt:alert(1)">x</a>',
+    '<a href="&#x6a;ava&#115;cript&#58;alert(1)">x</a>',
+    '<a href="java&#10;script:alert(1)">x</a>',
+    '[link](javascript:alert(1))',
+  ])("rejects an obfuscated URL: %s", (value) => {
+    expect(isUnsafeWordPressContent(value)).toBe(true);
+  });
+});
+
 describe("SecuritySchemas", () => {
   describe("safeString", () => {
     it("accepts normal text", () => {

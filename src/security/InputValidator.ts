@@ -21,7 +21,7 @@ const SLUG_PATTERN = /^[a-z0-9-]+$/;
 // off `.test()`.
 const SCRIPT_TAG_PATTERN = /<script/i;
 const SCRIPT_END_PATTERN = /<\/script/i;
-const JAVASCRIPT_URL_PATTERN = /javascript\s*:/i;
+const JAVASCRIPT_URL_PATTERN = /^\s*javascript\s*:[^\s]/i;
 // Anchored to an actual `data:` URI scheme rather than a bare `data\s*:` substring match: the
 // latter also matches ordinary words/prose ending in "...data:" (e.g. a title like "Metadata:
 // Migration Guide") or plain sentences mentioning "data:" as a topic, rejecting legitimate
@@ -53,7 +53,16 @@ const INERT_JSON_SCRIPT_PATTERN =
   // may follow, so a src, a second type or "type=" inside another attribute's value never matches.
   /<script\s+type\s*=\s*(?:"application\/(?:ld\+)?json"|'application\/(?:ld\+)?json'|application\/(?:ld\+)?json(?=[\s>]))(?:\s+(?:id|class|data-[\w-]+)\s*=\s*(?:"[^"<>]*"|'[^'<>]*'|[^\s"'<>]+))*\s*>[\s\S]*?<\/script\s*>/gi;
 // A javascript: URL as an attribute value. JSON-LD text may mention "javascript:", but not after `=` or `="`.
-const JAVASCRIPT_ATTRIBUTE_PATTERN = /=\s*(?:"[^"]*|'[^']*|[^\s"'>\\=]*)javascript\s*:/i;
+const JAVASCRIPT_ATTRIBUTE_PATTERN = /=\s*(?:"\s*|'\s*)?javascript\s*:/i;
+
+function hasJavascriptAttribute(value: string): boolean {
+  const decoded = value.replace(/&#(?:x([0-9a-f]+)|([0-9]+));?/gi, (_match, hex: string, decimal: string) => {
+    const code = parseInt(hex || decimal, hex ? 16 : 10);
+    return code <= 0x10ffff ? String.fromCodePoint(code) : "\uFFFD";
+  }).replace(/&colon;/gi, ":").replace(/&(?:tab|newline);/gi, "");
+  const normalized = decoded.replace(/[\t\n\r]/g, "");
+  return JAVASCRIPT_ATTRIBUTE_PATTERN.test(normalized) || /\]\(\s*javascript\s*:/i.test(normalized);
+}
 const SQL_INJECTION_PATTERN = /('|(\\')|(;)|(\\x00)|(\\n)|(\\r)|(\\x1a)|(\\x22)|(\\x27)|(\\x5c)|(\\x60))/i;
 
 /**
@@ -67,6 +76,7 @@ export function isUnsafePlainText(value: string): boolean {
     SCRIPT_TAG_PATTERN.test(value) ||
     SCRIPT_END_PATTERN.test(value) ||
     JAVASCRIPT_URL_PATTERN.test(value) ||
+    hasJavascriptAttribute(value) ||
     DATA_URL_PATTERN.test(value) ||
     EVENT_HANDLER_PATTERN.test(value)
   );
@@ -99,7 +109,7 @@ export function isUnsafeWordPressContent(value: string): boolean {
         endsComment ||
         SCRIPT_TAG_PATTERN.test(body) ||
         EVENT_HANDLER_PATTERN.test(body) ||
-        JAVASCRIPT_ATTRIBUTE_PATTERN.test(body);
+        hasJavascriptAttribute(body);
       return mayBeLive ? block : "";
     });
   } while (checked !== previous);
@@ -107,6 +117,7 @@ export function isUnsafeWordPressContent(value: string): boolean {
     SCRIPT_TAG_PATTERN.test(checked) ||
     SCRIPT_END_PATTERN.test(checked) ||
     JAVASCRIPT_URL_PATTERN.test(checked) ||
+    hasJavascriptAttribute(checked) ||
     EVENT_HANDLER_PATTERN.test(checked)
   );
 }

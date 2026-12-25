@@ -7,6 +7,10 @@
 
 import { sanitizeHtml } from "@/utils/validation/security.js";
 
+it("preserves existing comment entities while escaping bare ampersands", () => {
+  expect(sanitizeHtml("Tea &amp; coffee & milk &#38; sugar")).toBe("Tea &amp; coffee &amp; milk &#38; sugar");
+});
+
 describe("Enhanced HTML Sanitization Security Tests", () => {
   describe("Script Tag Removal", () => {
     test("should remove standard script tags", () => {
@@ -179,21 +183,21 @@ describe("Enhanced HTML Sanitization Security Tests", () => {
     test("should handle encoded script tags", () => {
       const malicious = "&lt;script&gt;alert(1)&lt;/script&gt;";
       const result = sanitizeHtml(malicious);
-      expect(result).toBe("&amp;lt;script&amp;gt;alert(1)&amp;lt;/script&amp;gt;");
+      expect(result).toBe(malicious);
       expect(result).not.toContain("<script");
     });
 
     test("should handle numeric HTML entities", () => {
       const malicious = "&#60;script&#62;alert(1)&#60;/script&#62;";
       const result = sanitizeHtml(malicious);
-      expect(result).toBe("&amp;#60;script&amp;#62;alert(1)&amp;#60;/script&amp;#62;");
+      expect(result).toBe(malicious);
       expect(result).not.toContain("<script");
     });
 
     test("should handle hex HTML entities", () => {
       const malicious = "&#x3c;script&#x3e;alert(1)&#x3c;/script&#x3e;";
       const result = sanitizeHtml(malicious);
-      expect(result).toBe("&amp;#x3c;script&amp;#x3e;alert(1)&amp;#x3c;/script&amp;#x3e;");
+      expect(result).toBe(malicious);
       expect(result).not.toContain("<script");
     });
   });
