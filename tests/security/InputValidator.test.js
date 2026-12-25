@@ -390,6 +390,21 @@ describe("isUnsafeWordPressContent", () => {
     );
   });
 
+  it.each([
+    ["a comment", '<!-- <script type="application/ld+json"> --><script>alert(1)</script>'],
+    ["a comment closed with --!>", '<!-- <script type="application/json"> --!><a href="javascript:x">y</a></script>'],
+    ["an attribute value", `<a title='<script type="application/json">' onclick="x()" b='</script>'>y</a>`],
+    ["a textarea", '<textarea><script type="application/json"></textarea><img src=x onerror=alert(1)></script>'],
+  ])("rejects markup hidden behind a JSON opener inside %s", (_where, payload) => {
+    expect(isUnsafeWordPressContent(payload)).toBe(true);
+  });
+
+  it("allows an arrow in JSON-LD text, also after a block comment", () => {
+    const block =
+      '<!-- wp:html --><script type="application/ld+json">{"text":"Open --> Save"}</script><!-- /wp:html -->';
+    expect(isUnsafeWordPressContent(block)).toBe(false);
+  });
+
   it("still rejects handlers and javascript: URLs outside JSON blocks", () => {
     expect(isUnsafeWordPressContent(`${ld}<a onclick="x()">y</a>`)).toBe(true);
     expect(isUnsafeWordPressContent(`${ld}<a href="javascript:x">y</a>`)).toBe(true);

@@ -82,11 +82,19 @@ export function isUnsafeWordPressContent(value: string): boolean {
   // first `</script>`, the same place a browser ends the element, so a following executable
   // <script> is still tested and rejected. Removal repeats until nothing changes, so pieces
   // joined by one pass are checked again (removal only ever leaves more to reject).
+  // A block is kept, and so tested, when its opener may not be a real element (it can sit in a
+  // comment, an attribute value or a textarea) and the "JSON" may therefore be live markup.
   let checked = value;
   let previous;
   do {
     previous = checked;
-    checked = checked.replace(INERT_JSON_SCRIPT_PATTERN, "");
+    checked = checked.replace(INERT_JSON_SCRIPT_PATTERN, (block, offset: number, whole: string) => {
+      const body = block.slice("<script".length);
+      const before = whole.slice(0, offset);
+      const endsComment = before.lastIndexOf("<!--") > before.lastIndexOf("-->") && /--!?>/.test(body);
+      const mayBeLive = endsComment || SCRIPT_TAG_PATTERN.test(body) || EVENT_HANDLER_PATTERN.test(body);
+      return mayBeLive ? block : "";
+    });
   } while (checked !== previous);
   return (
     SCRIPT_TAG_PATTERN.test(checked) ||
