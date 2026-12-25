@@ -3,12 +3,13 @@
  * Extends the base WordPress client with intelligent caching capabilities and performance monitoring
  */
 
-import { WordPressClient, isAbsoluteHttpUrl } from "./api.js";
+import { INVALID_JSON_RESPONSE, WordPressClient, isAbsoluteHttpUrl } from "./api.js";
 import { CacheManager, type CacheStats } from "@/cache/CacheManager.js";
 import { HttpCacheWrapper } from "@/cache/HttpCacheWrapper.js";
 import { CacheInvalidation } from "@/cache/CacheInvalidation.js";
 import { SecurityConfig } from "@/security/SecurityConfig.js";
 import type { WordPressClientConfig, HTTPMethod, RequestOptions } from "@/types/client.js";
+import { WordPressAPIError } from "@/types/client.js";
 import type {
   WordPressPost,
   WordPressUser,
@@ -59,7 +60,16 @@ export class CachedWordPressClient extends WordPressClient {
 
     // Only cache GET requests
     if (upperMethod !== "GET" || !SecurityConfig.cache.enabled) {
-      const response = await super.request<T>(method, endpoint, data, options);
+      let response: T;
+      try {
+        response = await super.request<T>(method, endpoint, data, options);
+      } catch (_error) {
+        // The write may have been saved, so a check must not read the old value from the cache.
+        if (_error instanceof WordPressAPIError && _error.code === INVALID_JSON_RESPONSE) {
+          await this.handleCacheInvalidation(method, endpoint, data);
+        }
+        throw _error;
+      }
 
       // Trigger cache invalidation for write operations
       if (["POST", "PUT", "PATCH", "DELETE"].includes(upperMethod)) {

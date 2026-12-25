@@ -57,6 +57,15 @@ genuinely untyped error (e.g. a raw network `Error`) gets wrapped, with the code
 `preserveToolError()` (`src/utils/error.ts`) when rewrapping a caught client error with an operation-specific message,
 for the same reason — a plain `throw new Error(...)` silently discards this metadata.
 
+**Non-JSON success answers**: a write (any method but GET) answered with 2xx and a non-JSON body throws
+`WordPressAPIError` with code `INVALID_JSON_RESPONSE`, because its outcome is unknown; `CachedWordPressClient` still
+invalidates the cache for it. An empty body is a valid answer (`null`). A GET returns the text, except `users/me`, which
+throws.
+
+**Redirects**: requests with a credential in a custom header, and every POST, use `redirect: "manual"` and throw
+`REDIRECT_BLOCKED` (fetch would turn a POST into a GET on 301/302/303). The one exception is a POST without such a
+header, which follows up to five same-origin 307/308 hops.
+
 **Subclasses**: `CachedWordPressClient` (transparent GET caching + write-invalidation via `src/cache/`),
 `SEOWordPressClient` (Yoast/RankMath metadata), `MockWordPressClient` (tests/CI, no live WP backend).
 

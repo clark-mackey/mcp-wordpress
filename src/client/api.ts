@@ -67,6 +67,8 @@ import { CommentsOperations } from "./operations/comments.js";
 import { TaxonomiesOperations } from "./operations/taxonomies.js";
 import { SiteOperations } from "./operations/site.js";
 
+/** Error code for a write that got a success status but no JSON, so its outcome is unknown. */
+export const INVALID_JSON_RESPONSE = "INVALID_JSON_RESPONSE";
 /** Header the companion mu-plugin reads when the host strips Authorization. Keep in step with bin/connect.js. */
 export const AUTH_FALLBACK_HEADER = "X-MCP-WP-Auth";
 /**
@@ -645,9 +647,12 @@ export class WordPressClient implements IWordPressClient {
     // and callers may pass their own via options.headers).
     // ponytail: refuses same-origin redirects too; following same-origin hops manually is the upgrade
     // if a host's trailing-slash or canonical redirect ever breaks API-key or cookie auth.
-    const blockRedirects = Object.keys(baseHeaders).some((name) =>
+    const hasRedirectUnsafeHeader = Object.keys(baseHeaders).some((name) =>
       REDIRECT_UNSAFE_AUTH_HEADERS.has(name.toLowerCase()),
     );
+    // fetch follows a 301/302/303 answer to a POST with a GET and no body, so a create would return
+    // the public list and look successful.
+    const blockRedirects = hasRedirectUnsafeHeader || method === "POST";
 
     const requestTimeout = options.timeout || this.timeout;
     const configuredRetries =
@@ -687,7 +692,19 @@ export class WordPressClient implements IWordPressClient {
       try {
         log.debug(`API Request: ${method} ${url}${attempt > 0 ? ` (attempt ${attempt + 1})` : ""}`);
 
-        const response = await fetch(url, fetchOptions);
+        let response = await fetch(url, fetchOptions);
+
+        // 307/308 keep the method and body, and the login stays valid on the same origin, so a POST
+        // may still follow those.
+        if (method === "POST" && !hasRedirectUnsafeHeader) {
+          for (let hop = 0; hop < 5 && (response.status === 307 || response.status === 308); hop++) {
+            const location = response.headers.get("location");
+            const target = location ? new URL(location, response.url || url) : undefined;
+            if (target?.origin !== new URL(url).origin) break;
+            await response.body?.cancel().catch(() => {});
+            response = await fetch(target.href, fetchOptions);
+          }
+        }
 
         if (blockRedirects && response.status >= 300 && response.status < 400 && response.status !== 304) {
           throw new WordPressAPIError(
@@ -725,7 +742,7 @@ export class WordPressClient implements IWordPressClient {
           continue;
         }
 
-        const result = await this.parseResponse<T>(response, endpoint, timer);
+        const result = await this.parseResponse<T>(response, method, endpoint, timer);
         clearTimeout(timeoutId);
         return result;
       } catch (_error) {
@@ -976,6 +993,7 @@ export class WordPressClient implements IWordPressClient {
   // bodies (e.g. DELETE).
   private async parseResponse<T>(
     response: Response,
+    method: HTTPMethod,
     endpoint: string,
     timer: ReturnType<typeof startTimer>,
   ): Promise<RawResponse<T>> {
@@ -995,6 +1013,15 @@ export class WordPressClient implements IWordPressClient {
       this.updateAverageResponseTime(duration);
       return { data: result as T, ...meta };
     } catch (parseError) {
+      // A maintenance or bot-check page can answer a write with status 200. Its text is not the saved item.
+      if (method !== "GET") {
+        throw new WordPressAPIError(
+          `The site answered this ${method} with HTTP ${response.status} but not with JSON, so the change may or may not ` +
+            `have been saved. Check the site before trying again. The answer starts with: ${responseText.slice(0, 500)}`,
+          response.status,
+          INVALID_JSON_RESPONSE,
+        );
+      }
       if (endpoint.includes("users/me") || endpoint.includes("jwt-auth")) {
         throw new WordPressAPIError(`Invalid JSON response: ${(parseError as Error).message}`, response.status);
       }

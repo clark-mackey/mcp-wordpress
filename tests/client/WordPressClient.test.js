@@ -768,6 +768,55 @@ describe("WordPressClient", () => {
       expect(mockFetch.mock.calls[0][1].redirect).toBeUndefined();
     });
 
+    describe("redirected POST", () => {
+      const redirectTo = (status, location) => ({
+        ok: false,
+        status,
+        headers: new Map([["location", location]]),
+      });
+      const created = () => ({
+        ok: true,
+        status: 201,
+        headers: new Map([["content-type", "application/json"]]),
+        arrayBuffer: vi.fn().mockResolvedValue(utf8Buf('{"id": 7}')),
+      });
+
+      it.each([301, 302, 303])("refuses a %i, which fetch would follow as a GET", async (status) => {
+        mockFetch.mockResolvedValueOnce(redirectTo(status, "https://www.test.example.com/wp-json/wp/v2/categories"));
+
+        await expect(client.post("categories", { name: "News" })).rejects.toMatchObject({
+          code: "REDIRECT_BLOCKED",
+          statusCode: status,
+        });
+        expect(mockFetch).toHaveBeenCalledTimes(1);
+        expect(mockFetch.mock.calls[0][1].redirect).toBe("manual");
+      });
+
+      it.each([307, 308])("still follows a same-origin %i with the method and body intact", async (status) => {
+        mockFetch.mockResolvedValueOnce(redirectTo(status, "/wp-json/wp/v2/categories/"));
+        mockFetch.mockResolvedValueOnce(created());
+
+        await expect(client.post("categories", { name: "News" })).resolves.toEqual({ id: 7 });
+        const [url, options] = mockFetch.mock.calls[1];
+        expect(url).toBe("https://test.example.com/wp-json/wp/v2/categories/");
+        expect(options).toMatchObject({ method: "POST", body: '{"name":"News"}', redirect: "manual" });
+      });
+
+      it("refuses a 308 to another origin, where fetch would drop the login", async () => {
+        mockFetch.mockResolvedValueOnce(redirectTo(308, "https://www.test.example.com/wp-json/wp/v2/categories"));
+
+        await expect(client.post("categories", { name: "News" })).rejects.toMatchObject({ code: "REDIRECT_BLOCKED" });
+        expect(mockFetch).toHaveBeenCalledTimes(1);
+      });
+
+      it("stops a same-origin redirect loop", async () => {
+        mockFetch.mockResolvedValue(redirectTo(308, "/wp-json/wp/v2/categories"));
+
+        await expect(client.post("categories", { name: "News" })).rejects.toMatchObject({ code: "REDIRECT_BLOCKED" });
+        expect(mockFetch.mock.calls.length).toBeLessThanOrEqual(6);
+      });
+    });
+
     it("refuses redirects on the JWT token request so credentials are not resent", async () => {
       const jwtClient = new WordPressClient({
         baseUrl: "https://test.example.com",
@@ -959,6 +1008,35 @@ describe("WordPressClient", () => {
 
       const result = await client.get("posts");
       expect(result).toBe("<html>Not JSON</html>");
+    });
+
+    it.each(["POST", "PUT", "PATCH", "DELETE"])("rejects a %s answered with a page instead of JSON", async (method) => {
+      mockFetch.mockResolvedValue({
+        ok: true,
+        status: 200,
+        headers: new Map([["content-type", "text/html"]]),
+        arrayBuffer: vi.fn().mockResolvedValue(utf8Buf(`<html>Down for maintenance</html>${"x".repeat(5000)}`)),
+      });
+
+      const error = await client.request(method, "pages/5", { title: "New" }, { idempotent: true }).catch((e) => e);
+
+      expect(error).toBeInstanceOf(WordPressAPIError);
+      expect(error).toMatchObject({ code: "INVALID_JSON_RESPONSE", statusCode: 200 });
+      expect(error.message).toContain("Down for maintenance");
+      expect(error.message).toContain("may or may not have been saved");
+      expect(error.message.length).toBeLessThan(800);
+      expect(mockFetch).toHaveBeenCalledTimes(1);
+    });
+
+    it("accepts a write with an empty body", async () => {
+      mockFetch.mockResolvedValueOnce({
+        ok: true,
+        status: 200,
+        headers: new Map(),
+        arrayBuffer: vi.fn().mockResolvedValue(utf8Buf("")),
+      });
+
+      await expect(client.delete("posts/1")).resolves.toBeNull();
     });
 
     it("should handle very large responses", async () => {
