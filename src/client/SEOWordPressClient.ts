@@ -710,7 +710,7 @@ export class SEOWordPressClient extends WordPressClient {
   async testSEOIntegration(): Promise<{
     pluginDetected: string;
     canReadMetadata: boolean;
-    canWriteMetadata: boolean;
+    canWriteMetadata: "not tested";
     samplePostsWithSEO: number;
     errors?: string[];
   }> {
@@ -719,7 +719,7 @@ export class SEOWordPressClient extends WordPressClient {
     const result = {
       pluginDetected: this.detectedPlugin,
       canReadMetadata: false,
-      canWriteMetadata: false,
+      canWriteMetadata: "not tested" as const,
       samplePostsWithSEO: 0,
       errors: [] as string[],
     };
@@ -735,7 +735,7 @@ export class SEOWordPressClient extends WordPressClient {
           try {
             const seoData = await this.getSEOMetadata(post.id);
             result.canReadMetadata = true;
-            if (seoData.title || seoData.description) {
+            if (seoData.raw && Object.keys(seoData.raw).length > 0 && (seoData.title || seoData.description)) {
               postsWithSEO++;
             }
           } catch (_error) {
@@ -748,7 +748,6 @@ export class SEOWordPressClient extends WordPressClient {
 
       // Write access is deliberately not tested: the old check edited the newest published
       // post's meta description and set it back, which bumped a live post's modified date.
-      result.errors?.push("Write access not tested: this check never writes to live posts.");
 
       this.logger.info("SEO integration test completed", result);
       return result;

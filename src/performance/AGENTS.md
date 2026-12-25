@@ -17,7 +17,9 @@ Layered, not duplicative:
   things apart: HTTP requests (`recordRequest`, fed by the client interceptor), MCP tool calls (`recordToolCall`, fed by
   `ToolRegistry` via `MetricsCollector.start/endToolExecution` — never counted as requests), and expected 4xx responses
   (`requests.clientErrors`, excluded from `failed` and the error rate; 401, 408 and 429 still count as failures). A tool
-  call that returns `success: false` / `status: "unavailable"` is recorded as failed. `system.memoryUsage` is heap used
+  call that returns `success: false` / `status: "unavailable"` is recorded as failed. `system.cpuUsage` is process CPU
+  time as a percentage of elapsed wall time since the prior reading (it can exceed 100% on multiple cores).
+  `system.memoryUsage` is heap used
   vs the V8 heap limit, not heapUsed/heapTotal (which reads ~100% when healthy). `recordToolCall()` also keeps the last
   50 calls in memory (`getRecentToolCalls()`: tool, site, status, duration and, for a failure, HTTP status, error code
   and error type — never error text or call parameters, which can quote the arguments), shown by

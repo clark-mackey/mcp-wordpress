@@ -21,7 +21,8 @@ const SLUG_PATTERN = /^[a-z0-9-]+$/;
 // off `.test()`.
 const SCRIPT_TAG_PATTERN = /<script/i;
 const SCRIPT_END_PATTERN = /<\/script/i;
-const JAVASCRIPT_URL_PATTERN = /javascript\s*:/i;
+// Browsers ignore tabs and line breaks inside a URL scheme, so they may sit between any two letters.
+const JAVASCRIPT_SCHEME_PATTERN = new RegExp([..."javascript"].join("[\\t\\n\\r]*") + "\\s*:", "gi");
 // Anchored to an actual `data:` URI scheme rather than a bare `data\s*:` substring match: the
 // latter also matches ordinary words/prose ending in "...data:" (e.g. a title like "Metadata:
 // Migration Guide") or plain sentences mentioning "data:" as a topic, rejecting legitimate
@@ -54,6 +55,50 @@ const INERT_JSON_SCRIPT_PATTERN =
   /<script\s+type\s*=\s*(?:"application\/(?:ld\+)?json"|'application\/(?:ld\+)?json'|application\/(?:ld\+)?json(?=[\s>]))(?:\s+(?:id|class|data-[\w-]+)\s*=\s*(?:"[^"<>]*"|'[^'<>]*'|[^\s"'<>]+))*\s*>[\s\S]*?<\/script\s*>/gi;
 // A javascript: URL as an attribute value. JSON-LD text may mention "javascript:", but not after `=` or `="`.
 const JAVASCRIPT_ATTRIBUTE_PATTERN = /=\s*(?:"[^"]*|'[^']*|[^\s"'>\\=]*)javascript\s*:/i;
+// Text just before a scheme that makes it a URL: an attribute value still open, or a Markdown link target.
+const URL_CONTEXT_PATTERN = /(?:=\s*(?:"[^"]*|'[^']*|[^\s"'>]*)|\]\(\s*<?\s*)$/;
+
+const NAMED_CHARACTERS: Record<string, string> = {
+  colon: ":",
+  tab: "\t",
+  newline: "\n",
+  quot: '"',
+  apos: "'",
+  lt: "<",
+  gt: ">",
+  equals: "=",
+  amp: "&",
+};
+
+/** Decodes the character references that can hide a scheme, and drops the control characters browsers skip. */
+function decodeForSchemeCheck(value: string): string {
+  let decoded = value;
+  // Three passes cover markup nested in an attribute such as srcdoc.
+  for (let pass = 0; pass < 3 && decoded.includes("&"); pass++) {
+    decoded = decoded
+      .replace(/&#(?:x([0-9a-f]+)|([0-9]+));?/gi, (_match, hex: string | undefined, decimal: string) => {
+        const code = hex ? parseInt(hex, 16) : parseInt(decimal, 10);
+        return code <= 0x10ffff ? String.fromCodePoint(code) : "\uFFFD";
+      })
+      .replace(/&([a-z]+);/gi, (match, name: string) => NAMED_CHARACTERS[name.toLowerCase()] ?? match);
+  }
+  // eslint-disable-next-line no-control-regex
+  return decoded.replace(/[\x00-\x08\x0b\x0c\x0e-\x1f]/g, "");
+}
+
+/**
+ * True for a javascript: URL. Prose such as "JavaScript: The Good Parts" passes: a space or a tag follows
+ * the colon and the text is not in an attribute or a link. Anything else is treated as a URL.
+ */
+function hasJavascriptUrl(value: string): boolean {
+  const text = decodeForSchemeCheck(value);
+  for (const match of text.matchAll(JAVASCRIPT_SCHEME_PATTERN)) {
+    const next = text[match.index + match[0].length];
+    if (next !== undefined && !/[\s<]/.test(next)) return true;
+    if (URL_CONTEXT_PATTERN.test(text.slice(0, match.index))) return true;
+  }
+  return false;
+}
 const SQL_INJECTION_PATTERN = /('|(\\')|(;)|(\\x00)|(\\n)|(\\r)|(\\x1a)|(\\x22)|(\\x27)|(\\x5c)|(\\x60))/i;
 
 /**
@@ -66,7 +111,7 @@ export function isUnsafePlainText(value: string): boolean {
   return (
     SCRIPT_TAG_PATTERN.test(value) ||
     SCRIPT_END_PATTERN.test(value) ||
-    JAVASCRIPT_URL_PATTERN.test(value) ||
+    hasJavascriptUrl(value) ||
     DATA_URL_PATTERN.test(value) ||
     EVENT_HANDLER_PATTERN.test(value)
   );
@@ -106,7 +151,7 @@ export function isUnsafeWordPressContent(value: string): boolean {
   return (
     SCRIPT_TAG_PATTERN.test(checked) ||
     SCRIPT_END_PATTERN.test(checked) ||
-    JAVASCRIPT_URL_PATTERN.test(checked) ||
+    hasJavascriptUrl(checked) ||
     EVENT_HANDLER_PATTERN.test(checked)
   );
 }

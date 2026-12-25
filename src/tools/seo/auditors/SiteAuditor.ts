@@ -174,14 +174,9 @@ export class SiteAuditor {
         }
       }
 
-      // Performance audit
-      if (this.config.includePerformance) {
-        const performanceResults = await this.auditPerformance(siteData, params);
-        sections.push(performanceResults.section);
-        issues.push(...performanceResults.issues);
-        if (this.config.includeRecommendations) {
-          recommendations.push(...performanceResults.recommendations);
-        }
+      // HTML content alone cannot establish image sizes, caching, or actual loading performance.
+      if (this.config.includePerformance && this.config.includeRecommendations) {
+        recommendations.push("Performance was not checked; use a performance measurement tool.");
       }
 
       // Accessibility audit
@@ -260,30 +255,6 @@ export class SiteAuditor {
     const issues: AuditIssue[] = [];
     const recommendations: string[] = [];
     let score = 100;
-
-    // Check for missing meta descriptions
-    const itemsWithoutMeta = [...siteData.posts, ...siteData.pages].filter(
-      (item) => !item.excerpt?.rendered || item.excerpt.rendered.length < 120,
-    );
-
-    if (itemsWithoutMeta.length > 0) {
-      const severity = itemsWithoutMeta.length > 10 ? IssueSeverity.HIGH : IssueSeverity.MEDIUM;
-      score -= itemsWithoutMeta.length > 10 ? 15 : 8;
-
-      issues.push({
-        id: "missing-meta-descriptions",
-        title: "Missing or Short Meta Descriptions",
-        description: `${itemsWithoutMeta.length} pages lack proper meta descriptions (minimum 120 characters)`,
-        severity,
-        category: AuditCategory.TECHNICAL,
-        affectedItems: itemsWithoutMeta.map((item) => item.title?.rendered || "Untitled"),
-        impact: "Meta descriptions affect click-through rates from search results",
-      });
-
-      recommendations.push(
-        `Add compelling meta descriptions (150-160 characters) to ${itemsWithoutMeta.length} pages to improve search result click-through rates`,
-      );
-    }
 
     // Check for duplicate titles
     const titleMap = new Map<string, number>();
@@ -459,28 +430,6 @@ export class SiteAuditor {
     const recommendations: string[] = [];
     let score = 100;
 
-    // Check for orphaned content (simplified - no actual link analysis)
-    const totalPages = siteData.totalContent;
-    const orphanedEstimate = Math.max(0, Math.floor(totalPages * 0.1)); // Estimate 10% orphaned
-
-    if (orphanedEstimate > 0) {
-      score -= Math.min(orphanedEstimate * 2, 15);
-
-      issues.push({
-        id: "orphaned-content",
-        title: "Potentially Orphaned Content",
-        description: `Estimated ${orphanedEstimate} pages may lack sufficient internal links`,
-        severity: IssueSeverity.MEDIUM,
-        category: AuditCategory.ARCHITECTURE,
-        affectedItems: ["Analysis requires full crawl to identify specific pages"],
-        impact: "Orphaned content may not be discoverable by users or search engines",
-      });
-
-      recommendations.push(
-        `Perform internal linking audit to identify and connect orphaned content to main site architecture`,
-      );
-    }
-
     // Check URL structure (simplified analysis)
     const longUrls = [...siteData.posts, ...siteData.pages].filter(
       (item) => (item.link || item.slug || "").length > 100,
@@ -505,9 +454,7 @@ export class SiteAuditor {
     // Check for proper heading structure (basic analysis)
     const poorHeadingStructure = [...siteData.posts, ...siteData.pages].filter((item) => {
       const content = item.content?.rendered || "";
-      const hasH1 = /<h1/i.test(content);
-      const hasMultipleH1 = (content.match(/<h1/gi) || []).length > 1;
-      return !hasH1 || hasMultipleH1;
+      return (content.match(/<h1\b/gi) || []).length > 1;
     });
 
     if (poorHeadingStructure.length > 0) {
@@ -516,7 +463,7 @@ export class SiteAuditor {
       issues.push({
         id: "heading-structure",
         title: "Poor Heading Structure",
-        description: `${poorHeadingStructure.length} pages have missing or multiple H1 tags`,
+        description: `${poorHeadingStructure.length} pages have multiple H1 tags in their content`,
         severity: IssueSeverity.MEDIUM,
         category: AuditCategory.ARCHITECTURE,
         affectedItems: poorHeadingStructure.slice(0, 10).map((item) => item.title?.rendered || "Untitled"),
@@ -524,131 +471,13 @@ export class SiteAuditor {
       });
 
       recommendations.push(
-        `Fix heading structure on ${poorHeadingStructure.length} pages: use exactly one H1 and logical heading hierarchy`,
+        `Review multiple H1 headings in the content of ${poorHeadingStructure.length} pages, accounting for the theme's heading`,
       );
     }
 
     return {
       section: {
         name: "Site Architecture",
-        score: Math.max(0, score),
-        issues: issues.length,
-        passed: issues.length === 0,
-      },
-      issues,
-      recommendations,
-    };
-  }
-
-  /**
-   * Audit performance aspects
-   */
-  private async auditPerformance(
-    siteData: { siteUrl: string; posts: WordPressPost[]; pages: WordPressPage[]; totalContent: number },
-    params: SEOToolParams,
-  ) {
-    this.logger.debug("Auditing performance");
-
-    const issues: AuditIssue[] = [];
-    const recommendations: string[] = [];
-    let score = 100;
-
-    // Check for large images (estimated based on content analysis)
-    const imagesInContent = [...siteData.posts, ...siteData.pages].reduce((count, item) => {
-      const content = item.content?.rendered || "";
-      const imageMatches = content.match(/<img[^>]*>/gi) || [];
-      return count + imageMatches.length;
-    }, 0);
-
-    if (imagesInContent > 20) {
-      score -= 10;
-
-      issues.push({
-        id: "image-optimization",
-        title: "Image Optimization Needed",
-        description: `${imagesInContent} images found - optimization may be needed`,
-        severity: IssueSeverity.MEDIUM,
-        category: AuditCategory.PERFORMANCE,
-        affectedItems: ["Requires detailed analysis of individual images"],
-        impact: "Unoptimized images slow page loading and affect user experience",
-      });
-
-      recommendations.push(
-        `Audit and optimize ${imagesInContent} images for web performance: compress, resize, and use modern formats`,
-      );
-    }
-
-    // Check for potential caching issues (heuristic)
-    const dynamicContentPages = siteData.posts.length;
-    if (dynamicContentPages > 50) {
-      score -= 15;
-
-      issues.push({
-        id: "caching-strategy",
-        title: "Caching Strategy Review Needed",
-        description: `${dynamicContentPages} dynamic pages may benefit from enhanced caching`,
-        severity: IssueSeverity.HIGH,
-        category: AuditCategory.PERFORMANCE,
-        affectedItems: ["All dynamic content pages"],
-        impact: "Inadequate caching increases server load and page response times",
-      });
-
-      recommendations.push(
-        `Implement comprehensive caching strategy for ${dynamicContentPages} pages to improve performance`,
-      );
-    }
-
-    // Check for external dependencies (basic analysis)
-    let siteHostname: string;
-    try {
-      siteHostname = new URL(siteData.siteUrl).hostname;
-    } catch {
-      this.logger.warn("Could not parse siteUrl as URL, falling back to regex hostname extraction", {
-        siteUrl: siteData.siteUrl,
-      });
-      siteHostname = siteData.siteUrl.replace(/^https?:\/\//, "").replace(/[/:].*/g, "");
-    }
-    let malformedUrlCount = 0;
-    const externalDependencies = [...siteData.posts, ...siteData.pages].reduce((count, item) => {
-      const content = item.content?.rendered || "";
-      const externalLinks =
-        content.match(/https?:\/\/[^"'\s>]*/gi)?.filter((url) => {
-          try {
-            return new URL(url).hostname !== siteHostname;
-          } catch {
-            malformedUrlCount++;
-            return true;
-          }
-        }) || [];
-      return count + externalLinks.length;
-    }, 0);
-    if (malformedUrlCount > 0) {
-      this.logger.warn("Malformed URLs counted as external links; external dependency score may be inflated", {
-        malformedUrlCount,
-      });
-    }
-
-    if (externalDependencies > 30) {
-      score -= 5;
-
-      issues.push({
-        id: "external-dependencies",
-        title: "Many External Dependencies",
-        description: `${externalDependencies} external resources may affect loading speed`,
-        severity: IssueSeverity.LOW,
-        category: AuditCategory.PERFORMANCE,
-        affectedItems: ["Various pages with external resources"],
-        impact: "External dependencies can slow page loading if third-party services are slow",
-      });
-
-      recommendations.push(
-        `Review ${externalDependencies} external dependencies and consider local alternatives where possible`,
-      );
-    }
-
-    return {
-      section: {
-        name: "Performance",
         score: Math.max(0, score),
         issues: issues.length,
         passed: issues.length === 0,

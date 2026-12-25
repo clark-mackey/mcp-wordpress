@@ -142,8 +142,8 @@ function decoded(url: string): string {
  * Redirection matches sources case-insensitively and ignoring a trailing slash by default,
  * and stores them percent-decoded, so sources that differ only there are the same redirect.
  */
-const sourceKey = (url: string): string => {
-  const lower = decoded(url).trim().toLowerCase();
+const sourceKey = (url: string, stored = false): string => {
+  const lower = (stored ? url : decoded(url)).trim().toLowerCase();
   return lower.length > 1 ? lower.replace(/\/+$/, "") : lower;
 };
 
@@ -244,7 +244,7 @@ async function checkConflicts(client: WordPressClient, wanted: Wanted, selfId?: 
   if (!wanted.regex) {
     const others = await allRedirects(client, { url: searchText(wanted.url) });
     const duplicate = others.find(
-      (item) => item.id !== selfId && !item.regex && sourceKey(item.url) === sourceKey(wanted.url),
+      (item) => item.id !== selfId && !item.regex && sourceKey(item.url, true) === sourceKey(wanted.url),
     );
     if (duplicate) {
       throw new Error(
@@ -260,7 +260,7 @@ async function checkConflicts(client: WordPressClient, wanted: Wanted, selfId?: 
     throw new Error(`The target ${wanted.target} is the source itself; the redirect would loop.`);
   }
   const next = (await allRedirects(client, { url: searchText(path) })).find(
-    (item) => item.id !== selfId && item.enabled && !item.regex && sourceKey(item.url) === sourceKey(path),
+    (item) => item.id !== selfId && item.enabled && !item.regex && sourceKey(item.url, true) === sourceKey(path),
   );
   if (!next) return undefined;
   const nextPath = sitePath(client, targetOf(next));

@@ -51,7 +51,7 @@ export class ContentAnalyzer {
       // The post's length is its body only. `content` also carries the title and excerpt (useful for
       // keyword/readability analysis), and counting those inflated wordCount relative to wp_get_post.
       const bodyWordCount = countWords(this.stripHtml(this.extractBody(post)));
-      const metrics = await this.calculateMetrics(plainText, content, params, bodyWordCount);
+      const metrics = await this.calculateMetrics(plainText, content, params, bodyWordCount, post.link);
       const recommendations = await this.generateRecommendations(post, metrics, params);
       const keywordAnalysis = params.focusKeywords?.length
         ? await this.analyzeKeywords(plainText, params.focusKeywords[0])
@@ -135,6 +135,7 @@ export class ContentAnalyzer {
     htmlContent: string,
     params: SEOToolParams,
     wordCount: number,
+    postUrl: string,
   ): Promise<SEOMetrics> {
     // getWords() is ASCII-word oriented (readability, syllables); the reported length (`wordCount`) comes
     // from the shared, CJK-aware counter over the body so it matches wp_get_post.
@@ -157,7 +158,7 @@ export class ContentAnalyzer {
 
     // HTML structure analysis
     const headings = this.countHeadings(htmlContent);
-    const links = this.countLinks(htmlContent);
+    const links = this.countLinks(htmlContent, postUrl);
     const images = this.countImages(htmlContent);
 
     return {
@@ -265,10 +266,10 @@ export class ContentAnalyzer {
       recommendations.push({
         type: "structure",
         priority: "high",
-        message: "No headings found. Use H1-H6 tags to structure your content.",
+        message: "No headings found. Use H2-H6 tags to structure your content.",
         impact: 90,
         autoFixAvailable: false,
-        suggestedFix: "Add at least one H1 heading and use H2-H6 for subheadings",
+        suggestedFix: "Add H2-H6 subheadings to structure the content",
       });
     }
 
@@ -426,7 +427,7 @@ export class ContentAnalyzer {
     return { total, byLevel };
   }
 
-  private countLinks(htmlContent: string): { internal: number; external: number; total: number } {
+  private countLinks(htmlContent: string, postUrl: string): { internal: number; external: number; total: number } {
     const linkRegex = /<a[^>]+href=["']([^"']+)["'][^>]*>/gi;
     const links = [];
     let match;
@@ -435,9 +436,14 @@ export class ContentAnalyzer {
       links.push(match[1]);
     }
 
-    const internal = links.filter(
-      (href) => href.startsWith("/") || href.startsWith("#") || href.includes(this.getCurrentDomain()),
-    ).length;
+    const internal = links.filter((href) => {
+      try {
+        const target = new URL(href, postUrl);
+        return target.hostname === new URL(postUrl).hostname;
+      } catch {
+        return href.startsWith("/") && !href.startsWith("//") || href.startsWith("#");
+      }
+    }).length;
 
     const external = links.length - internal;
 
@@ -478,21 +484,15 @@ export class ContentAnalyzer {
     });
 
     // Check if headings follow proper hierarchy (no skipping levels)
-    let currentLevel = 0;
+    let currentLevel = 1;
     for (const level of levels) {
       if (level > currentLevel + 1) {
         return false; // Skipped a level
       }
-      currentLevel = Math.max(currentLevel, level);
+      currentLevel = level;
     }
 
     return true;
-  }
-
-  private getCurrentDomain(): string {
-    // This would need to be determined from the WordPress site URL
-    // For testing purposes, return a default domain
-    return "localhost";
   }
 
   private calculateOverallScore(metrics: SEOMetrics, recommendations: SEORecommendation[]): number {

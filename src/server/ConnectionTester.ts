@@ -46,15 +46,13 @@ export class ConnectionTester {
         const startTime = Date.now();
         try {
           // Add timeout to ping operation (skip timeout in tests to avoid timer issues)
-          if (ConfigHelpers.isTest()) {
-            // In test environment, just run the ping without timeout to avoid Jest timer issues
-            await client.ping();
-          } else {
-            await Promise.race([
-              client.ping(),
-              new Promise((_, reject) => setTimeout(() => reject(new Error("Connection timeout")), timeout)),
-            ]);
-          }
+          const reachable = ConfigHelpers.isTest()
+            ? await client.ping()
+            : await Promise.race([
+                client.ping(),
+                new Promise<never>((_, reject) => setTimeout(() => reject(new Error("Connection timeout")), timeout)),
+              ]);
+          if (!reachable) throw new Error("Site unreachable");
 
           const duration = Date.now() - startTime;
           this.logger.info("Connection successful", { siteId, duration: `${duration}ms` });
@@ -115,10 +113,11 @@ export class ConnectionTester {
    */
   public static async healthCheck(client: WordPressClient, siteId?: string, timeout: number = 3000): Promise<boolean> {
     try {
-      await Promise.race([
+      const reachable = await Promise.race([
         client.ping(),
-        new Promise((_, reject) => setTimeout(() => reject(new Error("Health check timeout")), timeout)),
+        new Promise<never>((_, reject) => setTimeout(() => reject(new Error("Health check timeout")), timeout)),
       ]);
+      if (!reachable) throw new Error("Site unreachable");
 
       this.logger.debug("Health check passed", { siteId });
       return true;

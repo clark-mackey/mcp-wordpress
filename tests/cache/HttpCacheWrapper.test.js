@@ -39,6 +39,21 @@ describe("HttpCacheWrapper upstream request counting", () => {
     cacheManager.destroy?.();
   });
 
+  it.each([false, true])("does not repopulate invalidated entries during a %s conditional read", async (conditional) => {
+    if (conditional) {
+      await httpCache.request(async () => ({ data: { old: true }, status: 200, headers: { etag: "old" } }), baseOptions, { ttl: 1 });
+      await letStaleEntryAge();
+    }
+    let resolve;
+    const pending = httpCache.request(() => new Promise((r) => { resolve = r; }), baseOptions);
+    httpCache.invalidatePattern("posts");
+    resolve(conditional ? { data: null, status: 304, headers: {} } : { data: { old: true }, status: 200, headers: {} });
+    await pending;
+    const fresh = vi.fn().mockResolvedValue({ data: { fresh: true }, status: 200, headers: {} });
+    expect((await httpCache.request(fresh, baseOptions)).data).toEqual({ fresh: true });
+    expect(fresh).toHaveBeenCalledOnce();
+  });
+
   it("returns a fresh cache hit without any upstream request", async () => {
     const requestFn = vi.fn().mockResolvedValue({ data: { id: 1 }, status: 200, headers: {} });
 

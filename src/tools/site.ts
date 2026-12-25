@@ -1,15 +1,13 @@
 import { WordPressClient } from "@/client/api.js";
 import type { MCPToolSchema } from "@/types/mcp.js";
-import { WordPressAPIError } from "@/types/client.js";
 import { WordPressApplicationPassword } from "@/types/wordpress.js";
 import { preserveToolError } from "@/utils/error.js";
 import { countedText } from "@/server/toolResult.js";
 import { htmlToPlainText } from "@/utils/htmlText.js";
+import { validateApplicationPasswordUuid } from "@/client/operations/site.js";
 
 /** WordPress's default page size; wp_search_site has no paging inputs, so this is also its cap. */
 const SEARCH_RESULT_CAP = 10;
-
-const UUID_PATTERN = /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
 
 /**
  * Provides tools for managing general site settings and operations on a WordPress site.
@@ -295,14 +293,7 @@ export class SiteTools {
   ): Promise<unknown> {
     try {
       const { user_id, uuid } = params as { user_id: number; uuid: string };
-      // An empty uuid would send the DELETE to the collection route, which revokes every password of the user.
-      if (typeof uuid !== "string" || !UUID_PATTERN.test(uuid)) {
-        throw new WordPressAPIError(
-          "uuid must be the 36-character UUID of one application password (see wp_get_application_passwords).",
-          400,
-          "INVALID_PARAMETER",
-        );
-      }
+      validateApplicationPasswordUuid(uuid);
       await client.deleteApplicationPassword(user_id, uuid);
       return `✅ Application password with UUID ${uuid} has been revoked.`;
     } catch (_error) {

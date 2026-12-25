@@ -222,6 +222,17 @@ describe("WordPressClient", () => {
       expect(mockFetch).toHaveBeenCalled();
     });
 
+    it("logs in before a normal JWT request and uses the token", async () => {
+      const jwtClient = new WordPressClient({
+        baseUrl: "https://test.example.com",
+        auth: { method: "jwt", username: "user", password: "password", secret: "secret" },
+      });
+      mockFetch.mockResolvedValueOnce({ ok: true, json: async () => ({ token: "token" }) });
+      await jwtClient.get("posts");
+      expect(mockFetch.mock.calls[0][0]).toContain("jwt-auth/v1/token");
+      expect(mockFetch.mock.calls[1][1].headers.Authorization).toBe("Bearer token");
+    });
+
     it("should handle basic authentication", async () => {
       const basicConfig = {
         baseUrl: "https://test.example.com",
@@ -473,6 +484,17 @@ describe("WordPressClient", () => {
       mockFetch.mockRejectedValue(new Error("Network error"));
 
       await expect(client.get("posts")).rejects.toThrow("Network error");
+    });
+
+    it("retries a read on an error cause but does not retry a write", async () => {
+      const failure = () => new Error("fetch failed", { cause: { code: "ECONNRESET" } });
+      mockFetch.mockRejectedValueOnce(failure()).mockResolvedValueOnce(mockResponse);
+      await client.get("posts");
+      expect(mockFetch).toHaveBeenCalledTimes(2);
+      mockFetch.mockClear();
+      mockFetch.mockRejectedValueOnce(failure());
+      await expect(client.request("POST", "posts", {}, { idempotent: true })).rejects.toThrow();
+      expect(mockFetch).toHaveBeenCalledTimes(1);
     });
 
     it("should retry on ECONNRESET (normalized to 'Network connection lost')", async () => {
@@ -883,6 +905,11 @@ describe("WordPressClient", () => {
           statusCode: 200,
         });
         expect(mockFetch).toHaveBeenCalledTimes(2);
+      });
+
+      it("reports a fallback server error instead of the original 404", async () => {
+        mockFetch.mockResolvedValueOnce(noPermalinks()).mockResolvedValueOnce(answer(503, "unavailable"));
+        await expect(client.post("posts", {})).rejects.toMatchObject({ statusCode: 503 });
       });
 
       it("reports a lost connection on a write, not a 404, since it may have been saved", async () => {

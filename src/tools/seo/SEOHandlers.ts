@@ -17,7 +17,6 @@ import type {
   SEOMetadata,
   SchemaType,
   SERPTrackingResult,
-  KeywordResearchResult,
 } from "@/types/seo.js";
 import { withReturnedCount } from "@/server/toolResult.js";
 
@@ -97,14 +96,23 @@ export async function handleBulkUpdateMetadata(
       );
     }
 
-    const params: SEOToolParams = {
-      postIds: args.postIds as number[],
-      updates: args.updates as Partial<SEOMetadata>,
-      dryRun: args.dryRun as boolean,
-      site: args.site as string,
-    };
-
-    return await getSeoTools().bulkUpdateMetadata(client, params);
+    const postIds = args.postIds as number[];
+    const updates = args.updates as Partial<SEOMetadata>;
+    if (!postIds?.length || !updates || Object.keys(updates).length === 0) {
+      throw new Error("Provide postIds and at least one metadata update.");
+    }
+    const previews = [];
+    const errors = [];
+    for (const postId of postIds) {
+      try {
+        const post = await client.getPost(postId, "edit");
+        previews.push({ postId, currentMeta: post.meta ?? null, proposed: updates });
+      } catch (error) {
+        errors.push({ postId, error: error instanceof Error ? error.message : String(error) });
+      }
+    }
+    return { dryRun: true, previews, errors, total: postIds.length, success: previews.length, failed: errors.length,
+      note: "Current values are the raw WordPress REST meta fields; unavailable plugin fields cannot be verified here. No changes were saved." };
   } catch (error) {
     logger.error("Failed to bulk update metadata", { error, args });
     throw error;
@@ -249,7 +257,7 @@ export async function handleTrackSERPPositions(
 export async function handleKeywordResearch(
   client: WordPressClient,
   args: Record<string, unknown>,
-): Promise<KeywordResearchResult> {
+): Promise<unknown> {
   const logger = LoggerFactory.tool("wp_seo_keyword_research");
 
   try {
@@ -301,8 +309,6 @@ export async function handleGetLiveSEOData(client: WordPressClient, args: Record
   try {
     const params: SEOToolParams = {
       postId: args.postId as number,
-      includeAnalysis: args.includeAnalysis as boolean,
-      includeRecommendations: args.includeRecommendations as boolean,
       site: args.site as string,
     };
 

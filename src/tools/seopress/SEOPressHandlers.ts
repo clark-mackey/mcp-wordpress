@@ -178,6 +178,14 @@ async function withErrors<T>(prefix: string, run: () => Promise<T>): Promise<T> 
   }
 }
 
+async function verifyAfterWrite<T>(readBack: () => Promise<T>, previous: unknown): Promise<T> {
+  try {
+    return await readBack();
+  } catch (error) {
+    throw new Error(`Write was accepted but could not be verified. Previous values: ${JSON.stringify(previous)}. ${error instanceof Error ? error.message : String(error)}`);
+  }
+}
+
 const labelsFor = (map: Record<string, string>): Record<string, string> =>
   Object.fromEntries(Object.entries(map).map(([param, key]) => [key, param]));
 
@@ -308,7 +316,7 @@ export async function handleUpdateTitleDescription(client: WordPressClient, para
   return withErrors(`Failed to update SEOPress metadata for item ${id}`, async () => {
     const previous = await readTitleDescription(client, id);
     await client.put(seopressUrl(client, `posts/${id}/title-description-metas`), sent);
-    const stored = await readTitleDescription(client, id);
+    const stored = await verifyAfterWrite(() => readTitleDescription(client, id), previous);
     assertStored(id, sent, { ...stored }, { ...previous }, labels);
 
     let result = `✅ SEOPress metadata for item ${id} verified after saving.\n\n${changeLines(sent, { ...previous }, labels)}`;
@@ -355,7 +363,7 @@ export async function handleUpdateRobots(client: WordPressClient, params: Params
     const previous = storedValues(before, keys, checkboxes);
     await client.put(seopressUrl(client, `posts/${id}/meta-robot-settings`), sent);
     const stored = storedValues(
-      toFieldMap(await read<unknown>(client, `posts/${id}/meta-robot-settings`)),
+      toFieldMap(await verifyAfterWrite(() => read<unknown>(client, `posts/${id}/meta-robot-settings`), previous)),
       keys,
       checkboxes,
     );
@@ -422,7 +430,7 @@ export async function handleUpdateSocial(client: WordPressClient, params: Params
     );
     await client.put(seopressUrl(client, `posts/${id}/social-settings`), sent);
     const stored = storedValues(
-      toFieldMap(await read<unknown>(client, `posts/${id}/social-settings`)),
+      toFieldMap(await verifyAfterWrite(() => read<unknown>(client, `posts/${id}/social-settings`), previous)),
       keys,
       new Set(),
     );
@@ -446,7 +454,7 @@ export async function handleUpdateTargetKeywords(client: WordPressClient, params
     await client.put(seopressUrl(client, `posts/${id}/target-keywords`), {
       _seopress_analysis_target_kw: keywords.join(","),
     });
-    const stored = await readTargetKeywords(client, id);
+    const stored = await verifyAfterWrite(() => readTargetKeywords(client, id), previous);
     if (stored.join(",") !== keywords.join(",")) {
       throw new Error(
         `SEOPress did not store the requested target keywords for item ${id}: sent "${keywords.join(", ")}", ` +
@@ -489,7 +497,7 @@ export async function handleUpdateRedirect(client: WordPressClient, params: Para
     }
 
     await client.put(seopressUrl(client, `posts/${id}/redirection-settings`), sent);
-    const after = toFieldMap(await read<unknown>(client, `posts/${id}/redirection-settings`));
+    const after = toFieldMap(await verifyAfterWrite(() => read<unknown>(client, `posts/${id}/redirection-settings`), previous));
     const stored = storedValues(after, keys, checkboxes);
     assertStored(id, sent, stored, previous, labels);
 
@@ -575,18 +583,42 @@ export async function handleListIssues(client: WordPressClient, params: Params):
     };
 
     const found: string[] = [];
+    const unreadable: string[] = [];
+    let fallbackReads = 0;
+    let stopped: string | undefined;
     let scanned = 0;
-    for (const base of bases) {
-      for (let page = 1; found.length < maxItems; page++) {
+    scan: for (const base of bases) {
+      for (let page = 1; ; page++) {
+        if (found.length >= maxItems || scanned >= 1000) {
+          stopped = found.length >= maxItems ? `match limit (${maxItems})` : "1000 scanned items";
+          break scan;
+        }
         const endpoint = `${base}?status=${encodeURIComponent(status)}&per_page=100&page=${page}&context=edit&_fields=id,title,link,meta`;
         const response = await client.requestWithMetadata<ListedItem[]>("GET", uncachedUrl(endpoint), null, NO_CACHE);
         assertNotPageCached(response.headers, endpoint);
         const items = Array.isArray(response.data) ? response.data : [];
         for (const item of items) {
+          if (found.length >= maxItems || scanned >= 1000) {
+            stopped = found.length >= maxItems ? `match limit (${maxItems})` : "1000 scanned items";
+            break scan;
+          }
+          const meta = item.meta ?? {};
+          const needsRead = issue === "noindex"
+            ? !("_seopress_robots_index" in meta)
+            : !("_seopress_titles_title" in meta && "_seopress_titles_desc" in meta);
+          if (needsRead && fallbackReads >= 200) {
+            stopped = "200 fallback reads";
+            break scan;
+          }
+          if (needsRead) fallbackReads++;
           scanned++;
-          if (found.length < maxItems && (await matches(item))) {
-            const title = item.title?.raw ?? item.title?.rendered ?? "";
-            found.push(`- [${base}] ${item.id} ${display(title)} ${item.link ?? ""}`.trimEnd());
+          try {
+            if (await matches(item)) {
+              const title = item.title?.raw ?? item.title?.rendered ?? "";
+              found.push(`- [${base}] ${item.id} ${display(title)} ${item.link ?? ""}`.trimEnd());
+            }
+          } catch (error) {
+            unreadable.push(`[${base}] ${item.id}: ${error instanceof Error ? error.message : String(error)}`);
           }
         }
         const totalPages = Number(response.headers?.["x-wp-totalpages"] ?? 1);
@@ -600,7 +632,9 @@ export async function handleListIssues(client: WordPressClient, params: Params):
         : "";
     return (
       `**SEOPress ${issue.replace(/_/g, " ")}: ${found.length}${found.length >= maxItems ? "+" : ""} of ${scanned} scanned ${status} items** ` +
-      `(${bases.join(", ")})\n\n${found.join("\n") || "(none)"}${note}`
+      `(${bases.join(", ")})\n\n${found.join("\n") || "(none)"}${note}` +
+      (stopped ? `\n\nScan stopped early: ${stopped} reached; later items were not checked.` : "") +
+      (unreadable.length ? `\n\nUnreadable items:\n${unreadable.join("\n")}` : "")
     );
   });
 }
@@ -646,7 +680,9 @@ const valueAt = (source: unknown, path: string[]): unknown =>
 
 /** SEOPress stores options as strings ("1" for a checked box); compare loosely. */
 const settingValue = (value: unknown): string =>
-  value === undefined || value === null ? "" : typeof value === "object" ? JSON.stringify(value) : String(value);
+  value === undefined || value === null || (typeof value === "object" && Object.keys(value).length === 0)
+    ? ""
+    : typeof value === "object" ? JSON.stringify(value) : String(value);
 
 /** Last settings update per site and section; each one waits for the update before it. */
 const settingsUpdates = new Map<string, Promise<unknown>>();
@@ -684,7 +720,10 @@ export async function handleUpdateSettings(client: WordPressClient, params: Para
     // existing key; a partial body would erase the settings it leaves out.
     const expected = mergeSettings(current, changes);
     await client.post(seopressUrl(client, path), expected);
-    const stored = await read<unknown>(client, path);
+    const previousChanges = Object.fromEntries(
+      changedPaths(changes).map((leaf) => [leaf.join("."), valueAt(current, leaf)]),
+    );
+    const stored = await verifyAfterWrite(() => read<unknown>(client, path), previousChanges);
 
     const lines: string[] = [];
     const mismatches: string[] = [];

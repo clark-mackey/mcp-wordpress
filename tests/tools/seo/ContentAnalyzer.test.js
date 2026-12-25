@@ -15,6 +15,16 @@ describe("SEO Content Analyzer", () => {
     analyzer = new ContentAnalyzer();
   });
 
+  it("counts same-host absolute links and accepts headings beneath the theme H1", async () => {
+    const post = { id: 1, link: "https://site.test/post", title: { rendered: "Title" },
+      excerpt: { rendered: "" }, content: { rendered:
+        '<h2>Section</h2><h3>Detail</h3><h2>Next</h2><a href="https://site.test/page">Internal</a><a href="https://site.test.evil.test/">External</a>' } };
+    const result = await analyzer.analyzePost(post, { analysisType: "full" });
+    expect(result.metrics.internalLinkCount).toBe(1);
+    expect(result.metrics.externalLinkCount).toBe(1);
+    expect(result.structure.headingHierarchy).toBe(true);
+  });
+
   describe("Basic functionality", () => {
     it("should be instantiable", () => {
       expect(analyzer).toBeDefined();
