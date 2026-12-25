@@ -1,7 +1,7 @@
 import { WordPressClient } from "@/client/api.js";
 import type { MCPToolSchema } from "@/types/mcp.js";
-import type { AuthConfig } from "@/types/client.js";
-import { preserveToolError } from "@/utils/error.js";
+import { WordPressAPIError, type AuthConfig } from "@/types/client.js";
+import { getErrorMessage, preserveToolError } from "@/utils/error.js";
 import { ServerConfiguration, type ConfigFileSource, type ConfigLoadInfo } from "@/config/ServerConfiguration.js";
 
 // Kept in sync with ConfigurationSchema's AuthMethodSchema: "cookie" is
@@ -175,7 +175,18 @@ export class AuthTools {
             throw new Error("Superseded by timeout");
           }
           if (!reachable) {
-            throw new Error(`Site unreachable: ${client.config.baseUrl}`);
+            // ping() swallows its error, so ask again with a call that reports it: an HTTP answer (e.g. a 401)
+            // means the site was reached. A returned user may be cached, so it does not prove the site is up.
+            let cause = "";
+            try {
+              await client.getCurrentUser();
+            } catch (error) {
+              if (error instanceof WordPressAPIError && error.statusCode !== undefined) {
+                throw error;
+              }
+              cause = ` (${getErrorMessage(error)})`;
+            }
+            throw new Error(`Site unreachable: ${client.config.baseUrl}${cause}`);
           }
           const user = await client.getCurrentUser();
           const siteConfig = client.config;
@@ -227,9 +238,11 @@ export class AuthTools {
           `**Authenticated:** ✅ Yes\n` +
           `**Method:** ${config.auth.method}\n` +
           `**User:** ${user.name} (@${user.slug})\n`;
-      } catch {
+      } catch (error) {
         content +=
-          `**Authenticated:** ❌ No\n` + "**Status:** Not connected. Use 'wp_test_auth' to verify credentials.";
+          `**Authenticated:** ❌ No\n` +
+          "**Status:** Not connected. Use 'wp_test_auth' to verify credentials.\n" +
+          `**Reason:** ${getErrorMessage(error)}`;
       }
 
       return { content };

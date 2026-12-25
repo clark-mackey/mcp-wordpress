@@ -1,12 +1,15 @@
 /**
  * Protocol-level tests for ToolRegistry's schema handling: the `site`
- * parameter must be genuinely required (both in the advertised JSON Schema
- * and in actual Zod argument validation) when multiple sites are
- * configured, and JSON-Schema-to-Zod conversion must preserve declared
+ * parameter must be advertised as required when multiple sites are
+ * configured, while a call that omits it gets an error listing the
+ * configured sites, and JSON-Schema-to-Zod conversion must preserve declared
  * constraints (string length/pattern, numeric bounds) rather than silently
  * dropping them.
  */
 import { vi } from "vitest";
+import { Client } from "@modelcontextprotocol/sdk/client/index.js";
+import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
+import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { z } from "zod";
 import { ToolRegistry } from "@/server/ToolRegistry.js";
 import { WordPressAPIError } from "@/types/client.js";
@@ -73,8 +76,9 @@ describe("ToolRegistry", () => {
       expect(result.success).toBe(true);
     });
 
-    it("fails Zod validation before the handler runs when 'site' is omitted in multi-site mode", () => {
-      const server = createMockServer();
+    it("answers a protocol call without 'site' with the configured sites in multi-site mode", async () => {
+      const server = new McpServer({ name: "test", version: "0.0.0" });
+      const toolHandler = vi.fn(async () => "ok");
       const registry = new ToolRegistry(
         server,
         new Map([
@@ -82,15 +86,25 @@ describe("ToolRegistry", () => {
           ["site2", {}],
         ]),
       );
+      registry.registerTool(simpleTool({ handler: toolHandler }));
 
-      registry.registerTool(simpleTool());
+      const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair();
+      const client = new Client({ name: "test-client", version: "0.0.0" });
+      try {
+        await Promise.all([server.connect(serverTransport), client.connect(clientTransport)]);
 
-      const { schema } = server._registeredTools.get("wp_test_tool");
-      const missingSite = z.object(schema).safeParse({});
-      const withSite = z.object(schema).safeParse({ site: "site1" });
+        const missing = await client.callTool({ name: "wp_test_tool", arguments: {} });
 
-      expect(missingSite.success).toBe(false);
-      expect(withSite.success).toBe(true);
+        expect(missing.isError).toBe(true);
+        expect(missing.content[0].text).toContain("Available sites: site1, site2");
+        expect(toolHandler).not.toHaveBeenCalled();
+
+        const targeted = await client.callTool({ name: "wp_test_tool", arguments: { site: "site1" } });
+        expect(targeted.content[0].text).toBe("ok");
+      } finally {
+        await client.close();
+        await server.close();
+      }
     });
   });
 
@@ -748,6 +762,14 @@ describe("ToolRegistry", () => {
         const result = await callToolThatThrows(new WordPressAPIError("Not logged in", 401, "rest_not_logged_in"));
 
         expect(result.content[0].text).toContain("Authentication failed for site");
+      });
+
+      it("includes the server's own message in a 401 so a firewall block is not mistaken for a wrong password", async () => {
+        const result = await callToolThatThrows(new WordPressAPIError("Blocked by security rule 42", 401));
+
+        expect(result.isError).toBe(true);
+        expect(result.content[0].text).toContain("Authentication failed for site");
+        expect(result.content[0].text).toContain("Original error: Blocked by security rule 42");
       });
 
       it("leaves local validation 403s (UPLOADS_DISABLED) as plain errors", async () => {

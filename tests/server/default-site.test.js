@@ -52,18 +52,21 @@ describe("default site routing", () => {
     expect(handler).not.toHaveBeenCalled();
   });
 
-  it("requires site when no default is set", () => {
+  it("requires site when no default is set, answering a call without it with the configured sites", async () => {
     vi.stubEnv("MCP_WORDPRESS_DEFAULT_SITE", undefined);
-    let schema;
+    let registered;
     const server = {
-      registerTool: vi.fn((_name, { inputSchema }) => {
-        schema = inputSchema.shape;
+      registerTool: vi.fn((_name, { inputSchema }, handler) => {
+        registered = { schema: inputSchema.shape, handler };
       }),
     };
     const registry = new ToolRegistry(server, clients);
     const tool = { name: "wp_test_default", handler: vi.fn() };
     registry.registerTool(tool);
-    expect(z.object(schema).safeParse({}).success).toBe(false);
+    const result = await registered.handler(z.object(registered.schema).parse({}));
+    expect(result.isError).toBe(true);
+    expect(result.content[0].text).toContain("Available sites: site1, site2");
+    expect(tool.handler).not.toHaveBeenCalled();
     expect(registry.buildCachedInputSchema(tool).required).toContain("site");
   });
 

@@ -154,14 +154,12 @@ export class ToolRegistry {
    * Register a single tool with parameter validation and execution handling
    */
   private registerTool(tool: ToolDefinition): void {
-    // Multiple sites require an explicit target unless a validated default is configured.
-    const siteRequired = this.wordpressClients.size > 1 && this.defaultSiteId === undefined;
     const siteDescription = this.defaultSiteId
       ? `Site ID; defaults to "${this.defaultSiteId}" when omitted.`
       : "Site ID; required with multiple sites.";
-    const siteSchema = siteRequired
-      ? z.string().describe(siteDescription)
-      : z.string().optional().describe(siteDescription);
+    // Always optional here: with multiple sites and no default, the handler below rejects a missing `site`
+    // with the list of configured sites, which a schema error would not name.
+    const siteSchema = z.string().optional().describe(siteDescription);
 
     const baseSchema = { site: siteSchema };
 
@@ -257,7 +255,7 @@ export class ToolRegistry {
               content: [
                 {
                   type: "text" as const,
-                  text: `Authentication failed for site '${String(siteId || "default")}'. Please check your credentials. If they are right, the host may be stripping the login header: run npm run connect again, which detects this and names the fix.`,
+                  text: `Authentication failed for site '${String(siteId || "default")}'. Please check your credentials. If they are right, the host may be stripping the login header: run npm run connect again, which detects this and names the fix. Original error: ${getErrorMessage(_error)}`,
                 },
               ],
               isError: true,
@@ -332,7 +330,7 @@ export class ToolRegistry {
     const properties: Record<string, unknown> = {
       site: { type: "string", description: siteDescription },
     };
-    // Match the live Zod schema in registerTool().
+    // Advertised as required so callers send it; registerTool() accepts its absence only to answer with the site list.
     const required: string[] = siteRequired ? ["site"] : [];
 
     if (tool.inputSchema) {

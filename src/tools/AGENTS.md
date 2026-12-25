@@ -25,9 +25,10 @@ WordPress terms have no trash, so the client's default `force=false` is always r
 `getTools(): { name, description, inputSchema, handler }[]`. `ToolRegistry.registerAllTools()` instantiates every class
 (some, like `CacheTools`/`PerformanceTools`, take the `wordpressClients` map in their constructor), converts each
 `inputSchema` to a strict Zod object at runtime (an undeclared argument fails the call with the accepted names, never a
-silent drop; the cached tools/list schema says `additionalProperties: false`), auto-injects a `site` parameter in
-multi-site mode, and wraps handlers in try/catch for auth-error/`EnhancedError` handling. A new tool must satisfy this
-contract to be picked up.
+silent drop; the cached tools/list schema says `additionalProperties: false`), auto-injects a `site` parameter
+(advertised as required with multiple sites and no default, but optional in the Zod schema so a call without it gets the
+list of configured sites), and wraps handlers in try/catch for auth-error/`EnhancedError` handling. A new tool must
+satisfy this contract to be picked up.
 
 **File pattern**: multiple tools per file, grouped by resource — not file-per-tool. Newer/larger categories (`posts/`,
 `seo/`, `performance/`, `seopress/`, `redirection/`) split into `*ToolDefinitions.ts` (schemas) + `*Handlers.ts`

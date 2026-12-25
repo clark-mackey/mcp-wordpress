@@ -164,16 +164,40 @@ describe("AuthTools", () => {
       expect(error.code).toBe("authentication_failed");
     });
 
-    it("should fail immediately when ping returns false without calling getCurrentUser", async () => {
-      // Real ping() never throws — it returns false on failure
+    it("reports a refused login, not an unreachable site, when ping returns false on a 401", async () => {
+      // Real ping() never throws — it returns false on any failure, including a 401
       mockClient.ping.mockResolvedValue(false);
+      mockClient.getCurrentUser.mockRejectedValue(
+        new WordPressAPIError("The password is incorrect", 401, "incorrect_password"),
+      );
+
+      const error = await authTools.handleTestAuth(mockClient, {}).catch((e) => e);
+
+      expect(error).toBeInstanceOf(WordPressAPIError);
+      expect(error.statusCode).toBe(401);
+      expect(error.code).toBe("incorrect_password");
+      expect(error.message).toBe("Authentication test failed: The password is incorrect");
+    });
+
+    it("reports an unreachable site with the cause when ping returns false on a network error", async () => {
+      mockClient.ping.mockResolvedValue(false);
+      mockClient.getCurrentUser.mockRejectedValue(
+        new WordPressAPIError("Request failed after 3 attempts: getaddrinfo ENOTFOUND example.com"),
+      );
+
+      await expect(authTools.handleTestAuth(mockClient, {})).rejects.toThrow(
+        "Authentication test failed: Site unreachable: https://example.com " +
+          "(Request failed after 3 attempts: getaddrinfo ENOTFOUND example.com)",
+      );
+    });
+
+    it("does not report success when ping returns false but a user record (possibly cached) comes back", async () => {
+      mockClient.ping.mockResolvedValue(false);
+      mockClient.getCurrentUser.mockResolvedValue({ name: "Test User", slug: "testuser" });
 
       await expect(authTools.handleTestAuth(mockClient, {})).rejects.toThrow(
         "Authentication test failed: Site unreachable: https://example.com",
       );
-
-      expect(mockClient.ping).toHaveBeenCalledTimes(1);
-      expect(mockClient.getCurrentUser).not.toHaveBeenCalled();
     });
 
     it("should time out after 10 seconds and not hang indefinitely", async () => {
@@ -409,6 +433,7 @@ describe("AuthTools", () => {
 
       expect(result.content).toContain("**Authenticated:** ❌ No");
       expect(result.content).toContain("**Status:** Not connected. Use 'wp_test_auth' to verify credentials.");
+      expect(result.content).toContain("**Reason:** Unauthorized");
 
       expect(mockClient.getCurrentUser).toHaveBeenCalledTimes(1);
     });
