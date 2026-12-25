@@ -113,7 +113,7 @@ export const bulkUpdateMetadataTool: Tool = {
         description: "Site identifier for multi-site setups",
       },
     },
-    required: ["postIds", "updates"],
+    required: ["postIds", "updates", "dryRun"],
   },
 };
 
@@ -229,15 +229,15 @@ export const suggestInternalLinksTool: Tool = {
 export const performSiteAuditTool: Tool = {
   name: "wp_seo_site_audit",
   description:
-    "Perform comprehensive SEO audit of the WordPress site including technical, content, and performance analysis",
+    "Audit WordPress technical SEO, content, and site architecture. Performance is not measured.",
   inputSchema: {
     type: "object",
     properties: {
       auditType: {
         type: "string",
-        enum: ["technical", "content", "performance", "full"],
+        enum: ["technical", "content", "full"],
         description:
-          "Audit sections to run: technical (including site architecture), content, performance, or full for all " +
+          "Audit sections to run: technical (including site architecture), content, or full for all " +
           "of them (default: full)",
       },
       maxPages: {
@@ -264,7 +264,7 @@ export const performSiteAuditTool: Tool = {
  */
 export const trackSERPPositionsTool: Tool = {
   name: "wp_seo_track_serp",
-  description: "Track search engine result page positions for target keywords",
+  description: "Track Search Console positions when configured; otherwise positions are ranks within WordPress content, not search results.",
   inputSchema: {
     type: "object",
     properties: {
@@ -275,7 +275,7 @@ export const trackSERPPositionsTool: Tool = {
       },
       url: {
         type: "string",
-        description: "Specific URL to track (optional, uses site home if not provided)",
+        description: "Specific URL to track; without it, results cover the whole property.",
       },
       searchEngine: {
         type: "string",
@@ -284,7 +284,7 @@ export const trackSERPPositionsTool: Tool = {
       },
       location: {
         type: "string",
-        description: "Geographic location for localized results",
+        description: "Location is not applied; the result will note this.",
       },
       site: {
         type: "string",
@@ -300,7 +300,7 @@ export const trackSERPPositionsTool: Tool = {
  */
 export const keywordResearchTool: Tool = {
   name: "wp_seo_keyword_research",
-  description: "Research keywords and get suggestions based on topic and competition analysis",
+  description: "Research Search Console queries when configured; otherwise suggestions and difficulty use WordPress content, not search volume.",
   inputSchema: {
     type: "object",
     properties: {
@@ -367,14 +367,6 @@ export const getLiveSEODataTool: Tool = {
       postId: {
         type: "number",
         description: "WordPress post ID to get SEO data for",
-      },
-      includeAnalysis: {
-        type: "boolean",
-        description: "Include SEO analysis of the live data",
-      },
-      includeRecommendations: {
-        type: "boolean",
-        description: "Include optimization recommendations",
       },
       site: {
         type: "string",

@@ -18,6 +18,30 @@ describe("MetaGenerator", () => {
     generator = new MetaGenerator();
   });
 
+  it("uses supplied metadata, decodes entities and leaves short descriptions intact", async () => {
+    const post = { id: 1, title: { rendered: "Original" }, content: { rendered: "<p>Body</p>" },
+      excerpt: { rendered: "" }, link: "https://example.test/", status: "publish" };
+    const result = await generator.generateMetadata(post, {
+      title: "Secretary &#038; team", description: "Don&#8217;t miss it.",
+    });
+    expect(result.title).toBe("Secretary & team");
+    expect(result.description).toBe("Don’t miss it.");
+  });
+
+  it("preserves encoded markup as text and decodes entities once in generated and supplied metadata", async () => {
+    const post = { id: 1, title: { rendered: "Using &lt;select&gt; controls" },
+      content: { rendered: "<p>Body</p>" }, excerpt: { rendered: "<p>Use &lt;select&gt; &amp;amp; controls.</p>" },
+      link: "https://example.test/", status: "publish" };
+    const generated = await generator.generateMetadata(post, {});
+    expect(generated.title).toBe("Using <select> controls");
+    expect(generated.description).toBe("Use <select> &amp; controls.");
+    const supplied = await generator.generateMetadata(post, {
+      title: "Using &lt;select&gt; controls", description: "Use &lt;select&gt; &amp;amp; controls.",
+    });
+    expect(supplied.title).toBe("Using <select> controls");
+    expect(supplied.description).toBe("Use <select> &amp; controls.");
+  });
+
   describe("Basic functionality", () => {
     it("should be instantiable", () => {
       expect(generator).toBeDefined();
@@ -126,7 +150,7 @@ describe("MetaGenerator", () => {
       const result = await generator.generateMetadata(samplePost, params);
 
       expect(result.description).toBeDefined();
-      expect(result.description.length).toBeGreaterThanOrEqual(155);
+      expect(result.description.length).toBeGreaterThan(0);
       expect(result.description.length).toBeLessThanOrEqual(160);
       expect(result.description.toLowerCase()).toContain("wordpress");
       expect(result.description.toLowerCase()).toContain("performance");
@@ -167,7 +191,7 @@ describe("MetaGenerator", () => {
       const result = await generator.generateMetadata(minimalPost, params);
 
       expect(result.description).toBeDefined();
-      expect(result.description.length).toBeGreaterThanOrEqual(155);
+      expect(result.description.length).toBeGreaterThan(0);
       expect(result.description.toLowerCase()).toContain("wordpress");
     });
   });
@@ -360,7 +384,7 @@ describe("MetaGenerator", () => {
       const result = await generator.generateMetadata(validPost, params);
 
       expect(result.title.length).toBeLessThanOrEqual(60);
-      expect(result.description.length).toBeGreaterThanOrEqual(155);
+      expect(result.description.length).toBeGreaterThan(0);
       expect(result.description.length).toBeLessThanOrEqual(160);
     });
 
@@ -448,7 +472,7 @@ describe("MetaGenerator", () => {
       const result = await generator.generateMetadata(samplePost, params, options);
 
       expect(result.description).toBeDefined();
-      expect(result.description.length).toBeGreaterThanOrEqual(155);
+      expect(result.description.length).toBeGreaterThan(0);
     });
   });
 
@@ -492,7 +516,7 @@ describe("MetaGenerator", () => {
 
       const result = await generator.generateMetadata(shortPost, params);
 
-      expect(result.description.length).toBeGreaterThanOrEqual(155);
+      expect(result.description.length).toBeGreaterThan(0);
       expect(result.description.toLowerCase()).toContain("short");
     });
   });

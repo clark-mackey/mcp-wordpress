@@ -35,6 +35,13 @@ describe("InternalLinkingSuggester", () => {
     });
   });
 
+  it("fetches every published post page through the client", async () => {
+    const first = Array.from({ length: 100 }, (_, id) => ({ id }));
+    mockClient.getPosts.mockResolvedValueOnce(first).mockResolvedValueOnce([{ id: 100 }]);
+    expect(await suggester.getAllPosts({})).toHaveLength(101);
+    expect(mockClient.getPosts).toHaveBeenNthCalledWith(2, { page: 2, per_page: 100, status: ["publish"] });
+  });
+
   describe("Configuration", () => {
     it("should initialize with default configuration", () => {
       const defaultSuggester = new InternalLinkingSuggester(mockClient);

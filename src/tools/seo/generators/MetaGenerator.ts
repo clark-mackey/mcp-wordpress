@@ -9,6 +9,7 @@
 
 import { LoggerFactory } from "@/utils/logger.js";
 import { Config } from "@/config/Config.js";
+import { htmlToPlainText } from "@/utils/htmlText.js";
 import type { WordPressPost } from "@/types/wordpress.js";
 import type { SEOMetadata, SEOToolParams } from "@/types/seo.js";
 
@@ -81,10 +82,10 @@ export class MetaGenerator {
       const focusKeyword = params.focusKeywords?.[0] || "";
 
       // Generate title tag
-      const title = await this.generateTitle(post, content, focusKeyword, options);
+      const title = typeof params.title === "string" ? htmlToPlainText(params.title) : await this.generateTitle(post, content, focusKeyword, options);
 
       // Generate meta description
-      const description = await this.generateDescription(post, content, focusKeyword, options);
+      const description = typeof params.description === "string" ? htmlToPlainText(params.description) : await this.generateDescription(post, content, focusKeyword, options);
 
       // Generate OpenGraph metadata
       const openGraph = await this.generateOpenGraph(post, title, description, options);
@@ -160,7 +161,7 @@ export class MetaGenerator {
     focusKeyword: string,
     options: MetaGenerationOptions,
   ): Promise<string> {
-    const originalTitle = typeof post.title === "object" ? post.title.rendered : post.title || "";
+    const originalTitle = htmlToPlainText(typeof post.title === "object" ? post.title.rendered : post.title || "");
 
     // Check if title is completely empty - this should be an error
     if (!originalTitle || originalTitle.trim() === "") {
@@ -356,7 +357,7 @@ export class MetaGenerator {
    */
   private applySafetyFilters(metadata: SEOMetadata): void {
     // Check for forbidden words
-    const forbiddenRegex = new RegExp(this.safetyFilters.forbiddenWords.join("|"), "gi");
+    const forbiddenRegex = new RegExp(`\\b(?:${this.safetyFilters.forbiddenWords.join("|")})\\b`, "gi");
 
     if (forbiddenRegex.test(metadata.title)) {
       this.logger.warn("Forbidden words detected in title", { title: metadata.title });
@@ -366,6 +367,7 @@ export class MetaGenerator {
       });
     }
 
+    forbiddenRegex.lastIndex = 0;
     if (forbiddenRegex.test(metadata.description)) {
       this.logger.warn("Forbidden words detected in description", {
         description: metadata.description.substring(0, 50),
@@ -375,7 +377,7 @@ export class MetaGenerator {
       });
     }
 
-    // Remove any potential script tags or HTML
+    // Values are already plain text; do not parse decoded angle brackets as HTML again.
     metadata.title = this.sanitizeText(metadata.title);
     metadata.description = this.sanitizeText(metadata.description);
   }
@@ -397,10 +399,6 @@ export class MetaGenerator {
 
     if (!metadata.description || metadata.description.length === 0) {
       throw new Error("Description is required for SEO metadata");
-    }
-
-    if (metadata.description.length < this.safetyFilters.minDescriptionLength) {
-      throw new Error(`Description must be at least ${this.safetyFilters.minDescriptionLength} characters`);
     }
 
     if (metadata.description.length > this.safetyFilters.maxDescriptionLength) {
@@ -432,12 +430,7 @@ export class MetaGenerator {
         .replace(/<\/style[^>]*>/gi, "");
     }
 
-    return result
-      .replace(/<[^>]*>/g, "")
-      .replace(/&nbsp;/g, " ")
-      .replace(/&[#\w]+;/g, "")
-      .replace(/\s+/g, " ")
-      .trim();
+    return htmlToPlainText(result);
   }
 
   private extractFirstSentences(text: string, count: number): string {
@@ -482,84 +475,12 @@ export class MetaGenerator {
   }
 
   private optimizeDescriptionLength(description: string): string {
-    const minLength = this.safetyFilters.minDescriptionLength;
     const maxLength = this.safetyFilters.maxDescriptionLength;
-
-    let result = description.trim();
-
-    // If already perfect length, return as is
-    if (result.length >= minLength && result.length <= maxLength) {
-      return result;
-    }
-
-    // If too long, truncate with word boundary
-    if (result.length > maxLength) {
-      const truncated = result.substring(0, maxLength - 3);
-      const lastSpace = truncated.lastIndexOf(" ");
-      return (lastSpace > 0 ? truncated.substring(0, lastSpace) : truncated).trim() + "...";
-    }
-
-    // If too short, extend systematically to reach exactly minLength
-    if (result.length < minLength) {
-      const extensions = [
-        " This comprehensive guide provides detailed insights and practical tips for better results.",
-        " Learn more about best practices and implementation strategies.",
-        " Discover effective techniques and proven methods.",
-        " Get expert advice and actionable recommendations.",
-        " Additional content for completeness and better SEO optimization.",
-      ];
-
-      // Add extensions one by one
-      for (const extension of extensions) {
-        if (result.length >= minLength) break;
-
-        const needed = minLength - result.length;
-        if (result.length + extension.length <= maxLength) {
-          // Add full extension
-          result += extension;
-        } else if (needed <= maxLength - result.length) {
-          // Add partial extension to reach exactly minLength
-          result += extension.substring(0, needed);
-          break;
-        }
-      }
-
-      // Final padding if still short (should rarely happen)
-      while (result.length < minLength && result.length < maxLength) {
-        const needed = minLength - result.length;
-        const padding = " Additional content.";
-        if (result.length + padding.length <= maxLength) {
-          result += padding;
-        } else if (needed > 0) {
-          result += padding.substring(0, Math.min(needed, maxLength - result.length));
-          break;
-        } else {
-          break;
-        }
-      }
-    }
-
-    // Final safety check and guarantee minimum length
-    if (result.length > maxLength) {
-      result = result.substring(0, maxLength);
-    }
-
-    // Absolute final guarantee - ensure we meet minimum length
-    if (result.length < minLength) {
-      const shortfall = minLength - result.length;
-      // Add exactly the needed characters
-      for (let i = 0; i < shortfall && result.length < maxLength; i++) {
-        result += ".";
-      }
-    }
-
-    // One more check to be absolutely sure
-    if (result.length < minLength && result.length < maxLength) {
-      // This should never happen, but as a final failsafe
-      result = result.padEnd(minLength, ".");
-    }
-
-    return result;
+    const result = description.trim();
+    if (result.length <= maxLength) return result;
+    const truncated = result.substring(0, maxLength - 3);
+    const lastSpace = truncated.lastIndexOf(" ");
+    return (lastSpace > 0 ? truncated.substring(0, lastSpace) : truncated).trim() + "...";
   }
 
   private truncateTitle(title: string, focusKeyword: string): string {
@@ -702,7 +623,6 @@ export class MetaGenerator {
     while (result !== previous) {
       previous = result;
       result = result
-        .replace(/<[^>]*>/g, "") // Remove HTML tags
         .replace(/javascript\s*:/gi, "") // Remove javascript: urls
         .replace(/data\s*:/gi, "") // Remove data: urls
         .replace(/vbscript\s*:/gi, "") // Remove vbscript: urls

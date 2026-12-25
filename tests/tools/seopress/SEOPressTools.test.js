@@ -297,6 +297,19 @@ describe("SEOPressTools", () => {
       expect(result).toContain('**Output:** title "New Title"');
     });
 
+    it("reports an accepted write when its read-back fails", async () => {
+      state.meta.get(42)._seopress_titles_title = "Old";
+      const save = client.put.getMockImplementation();
+      client.put.mockImplementation(async (...args) => {
+        const result = await save(...args);
+        state.cachedReads = true;
+        return result;
+      });
+      await expect(run("wp_seopress_update_title_description", { id: 42, title: "New" }))
+        .rejects.toThrow(/accepted but could not be verified.*Old/);
+      expect(state.meta.get(42)._seopress_titles_title).toBe("New");
+    });
+
     it("fails and reports the previous value when SEOPress stores something else", async () => {
       state.meta.get(42)._seopress_titles_title = "Old";
       state.dropOnSave.add("_seopress_titles_title");
@@ -430,6 +443,47 @@ describe("SEOPressTools", () => {
   });
 
   describe("wp_seopress_list_issues", () => {
+    it("bounds fallback reads at 200 and reports unreadable items and the reason", async () => {
+      state.listItems.posts = Array.from({ length: 201 }, (_, index) => ({ id: index + 1 }));
+      const result = await run("wp_seopress_list_issues", { issue: "missing_title", post_types: ["posts"] });
+      expect(result).toContain("200 scanned");
+      expect(result).toContain("200 fallback reads");
+      expect(result).toContain("later items were not checked");
+      expect(result).toContain("Unreadable items:");
+    });
+
+    it("does not fetch another page or type after reaching the match limit", async () => {
+      state.listItems.posts = Array.from({ length: 100 }, (_, index) => ({
+        id: index + 1, meta: { _seopress_robots_index: "yes" },
+      }));
+      state.listItems.pages = [{ id: 201 }];
+      const request = client.requestWithMetadata.getMockImplementation();
+      client.requestWithMetadata.mockImplementation(async (...args) => {
+        if (!args[1].startsWith("posts?")) throw new Error("unneeded request");
+        return request(...args);
+      });
+      const result = await run("wp_seopress_list_issues", { issue: "noindex", max_items: 100 });
+      expect(result).toContain("100+");
+      expect(result).toContain("match limit");
+      expect(result).toContain("later items were not checked");
+      expect(client.requestWithMetadata).toHaveBeenCalledTimes(1);
+    });
+
+    it("stops before fetching another page at the scanned-item limit", async () => {
+      state.listItems.posts = Array.from({ length: 1001 }, (_, index) => ({
+        id: index + 1, meta: { _seopress_robots_index: "" },
+      }));
+      const request = client.requestWithMetadata.getMockImplementation();
+      client.requestWithMetadata.mockImplementation(async (...args) => {
+        if (args[1].includes("page=11")) throw new Error("unneeded page");
+        return request(...args);
+      });
+      const result = await run("wp_seopress_list_issues", { issue: "noindex", post_types: ["posts"] });
+      expect(result).toContain("1000 scanned items");
+      expect(result).toContain("later items were not checked");
+      expect(client.requestWithMetadata).toHaveBeenCalledTimes(10);
+    });
+
     it("requests each listing with a unique URL, so a page cache cannot answer it", async () => {
       await run("wp_seopress_list_issues", { issue: "missing_title", post_types: ["pages"] });
       await run("wp_seopress_list_issues", { issue: "missing_title", post_types: ["pages"] });
@@ -513,6 +567,36 @@ describe("SEOPressTools", () => {
   });
 
   describe("settings", () => {
+    it("does not disclose unrelated settings when verification fails", async () => {
+      state.options.titles.private_value = "unrelated sensitive value";
+      const save = client.post.getMockImplementation();
+      client.post.mockImplementation(async (...args) => {
+        const result = await save(...args);
+        state.cachedReads = true;
+        return result;
+      });
+      const error = await run("wp_seopress_update_settings", {
+        section: "titles", changes: { seopress_titles_sep: "|" },
+      }).catch((caught) => caught);
+      expect(error.message).toContain("could not be verified");
+      expect(error.message).toContain("seopress_titles_sep");
+      expect(error.message).not.toContain("unrelated sensitive value");
+      expect(error.message).not.toContain("private_value");
+    });
+
+    it("accepts empty nested settings returned as an array after clearing", async () => {
+      state.options.titles.seopress_titles_single_titles = { page: { noindex: "1" } };
+      const save = client.post.getMockImplementation();
+      client.post.mockImplementation(async (...args) => {
+        const result = await save(...args);
+        state.options.titles.seopress_titles_single_titles.page = [];
+        return result;
+      });
+      await expect(run("wp_seopress_update_settings", {
+        section: "titles", changes: { seopress_titles_single_titles: { page: { noindex: null } } },
+      })).resolves.toContain("verified");
+    });
+
     it("refuses credential-holding sections", async () => {
       await expect(run("wp_seopress_get_settings", { section: "indexing" })).rejects.toThrow("restricted");
       await expect(run("wp_seopress_update_settings", { section: "license", changes: { a: 1 } })).rejects.toThrow(

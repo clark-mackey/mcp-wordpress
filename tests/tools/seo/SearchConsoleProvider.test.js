@@ -19,6 +19,34 @@ function makeProvider(mockQuery) {
   return new SearchConsoleProvider("client-id", "client-secret", "refresh-token", mockWebmasters);
 }
 
+describe("Search Console property selection", () => {
+  it("uses domain properties and prefers matching HTTPS prefixes over HTTP", async () => {
+    const sites = vi.fn().mockResolvedValue({ data: { siteEntry: [
+      { siteUrl: "http://example.test/" }, { siteUrl: "https://example.test/" },
+      { siteUrl: "sc-domain:example.test" },
+    ] } });
+    const provider = new SearchConsoleProvider("", "", "", { sites: { list: sites } });
+    expect(await provider.resolvePropertyUrl("https://example.test/")).toBe("https://example.test/");
+    expect(await provider.resolvePropertyUrl("https://sub.example.test/")).toBe("sc-domain:example.test");
+    await expect(provider.resolvePropertyUrl("https://other.test/")).rejects.toThrow("No Search Console property");
+  });
+
+  it("matches a prefix without a trailing slash but not a sibling path", async () => {
+    const sites = vi.fn().mockResolvedValue({ data: { siteEntry: [{ siteUrl: "https://example.test/blog/" }] } });
+    const provider = new SearchConsoleProvider("", "", "", { sites: { list: sites } });
+    expect(await provider.resolvePropertyUrl("https://example.test/blog")).toBe("https://example.test/blog/");
+    await expect(provider.resolvePropertyUrl("https://example.test/blogger")).rejects.toThrow("No Search Console property");
+  });
+
+  it("applies the requested page to the query", async () => {
+    const query = vi.fn().mockResolvedValue({ data: { rows: [] } });
+    await makeProvider(query).getPositions(SITE_URL, ["seo"], `${SITE_URL}page/`);
+    expect(query.mock.calls[0][0].requestBody.dimensionFilterGroups[0].filters).toContainEqual({
+      dimension: "PAGE", operator: "EQUALS", expression: `${SITE_URL}page/`,
+    });
+  });
+});
+
 describe("SearchConsoleProvider.getPositions", () => {
   let mockQuery;
 

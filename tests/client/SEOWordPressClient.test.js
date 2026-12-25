@@ -903,6 +903,15 @@ describe("SEOWordPressClient", () => {
   });
 
   describe("testSEOIntegration", () => {
+    it("does not count a fallback post title as plugin SEO metadata", async () => {
+      client.getPosts = vi.fn().mockResolvedValue([{ id: 7 }]);
+      client.getSEOMetadata = vi.fn().mockResolvedValue({ title: "Post title", description: "", raw: {} });
+      const result = await client.testSEOIntegration();
+      expect(result.samplePostsWithSEO).toBe(0);
+      expect(result.canWriteMetadata).toBe("not tested");
+      expect(result.errors).toEqual([]);
+    });
+
     it("does not report metadata as readable when every read failed", async () => {
       client.getPosts = vi.fn().mockResolvedValue([{ id: 7 }, { id: 8 }]);
       client.getSEOMetadata = vi.fn().mockRejectedValue(new Error("Forbidden"));
@@ -931,8 +940,8 @@ describe("SEOWordPressClient", () => {
       const result = await client.testSEOIntegration();
 
       expect(result.canReadMetadata).toBe(true);
-      expect(result.canWriteMetadata).toBe(false);
-      expect(result.errors).toContain("Write access not tested: this check never writes to live posts.");
+      expect(result.canWriteMetadata).toBe("not tested");
+      expect(result.errors).toEqual([]);
       expect(client.updateSEOMetadata).not.toHaveBeenCalled();
     });
   });
