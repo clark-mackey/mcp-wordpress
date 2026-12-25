@@ -614,5 +614,43 @@ describe("validation utilities", () => {
       const result = validatePostParams(params);
       expect(result.date).toBe("2023-12-25T10:30:00.000Z");
     });
+
+    describe("dates without an offset are site time", () => {
+      const originalTimezone = process.env.TZ;
+
+      afterEach(() => {
+        if (originalTimezone === undefined) delete process.env.TZ;
+        else process.env.TZ = originalTimezone;
+      });
+
+      const dateFor = (date) => validatePostParams({ title: "Test Post", date }).date;
+
+      it.each([["UTC"], ["America/New_York"], ["Asia/Tokyo"]])(
+        "passes the date through unchanged on a machine in %s",
+        (timezone) => {
+          process.env.TZ = timezone;
+          expect(dateFor("2026-01-15T09:00:00")).toBe("2026-01-15T09:00:00");
+          expect(dateFor("2026-01-15 09:00:00")).toBe("2026-01-15 09:00:00");
+        },
+      );
+
+      // WordPress rejects a date-time without seconds, and a date without a time.
+      it.each([
+        ["2026-01-15T09:00", "2026-01-15T09:00:00"],
+        ["2026-01-15", "2026-01-15T00:00:00"],
+      ])("completes %s to the form WordPress accepts", (input, expected) => {
+        process.env.TZ = "America/New_York";
+        expect(dateFor(input)).toBe(expected);
+      });
+
+      it("still converts a date with an offset to UTC", () => {
+        process.env.TZ = "America/New_York";
+        expect(dateFor("2026-01-15T09:00:00+02:00")).toBe("2026-01-15T07:00:00.000Z");
+      });
+
+      it.each([["2026-13-01T09:00:00"], ["2026-01-15T25:00:00"], ["not a date"]])("rejects %s", (input) => {
+        expect(() => dateFor(input)).toThrow(/Invalid date format/);
+      });
+    });
   });
 });

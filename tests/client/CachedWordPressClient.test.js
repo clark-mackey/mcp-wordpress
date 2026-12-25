@@ -290,15 +290,19 @@ describe("CachedWordPressClient", () => {
       expect(WordPressClient.prototype.requestWithMetadata).toHaveBeenCalledTimes(2);
     });
 
-    it("should cache getCurrentUser with session settings", async () => {
-      vi.clearAllMocks();
+    it("never answers getCurrentUser from the cache, so a revoked login is noticed", async () => {
+      const requestSpy = vi
+        .spyOn(WordPressClient.prototype, "request")
+        .mockResolvedValueOnce({ id: 1, name: "Test User" })
+        .mockRejectedValueOnce(new Error("401 Unauthorized"));
 
-      const user1 = await cachedClient.getCurrentUser();
-      const user2 = await cachedClient.getCurrentUser();
-
-      expect(user1).toEqual(user2);
-      // Verify caching by confirming identical results returned
-      // This proves cache is working even with mocked underlying calls
+      try {
+        await expect(cachedClient.getCurrentUser()).resolves.toEqual({ id: 1, name: "Test User" });
+        await expect(cachedClient.getCurrentUser()).rejects.toThrow("401 Unauthorized");
+        expect(requestSpy).toHaveBeenCalledWith("GET", "users/me?context=edit");
+      } finally {
+        requestSpy.mockRestore();
+      }
     });
 
     it("should cache categories with semi-static settings", async () => {
@@ -468,7 +472,7 @@ describe("CachedWordPressClient", () => {
 
     it("should handle cache warming errors gracefully", async () => {
       // Mock one of the warmup methods to fail
-      vi.spyOn(cachedClient, "getCurrentUser").mockRejectedValueOnce(new Error("User fetch failed"));
+      vi.spyOn(cachedClient, "getCategories").mockRejectedValueOnce(new Error("Categories fetch failed"));
 
       // Should not throw error
       await expect(cachedClient.warmCache()).resolves.not.toThrow();

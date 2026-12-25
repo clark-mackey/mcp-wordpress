@@ -203,7 +203,7 @@ describe("CacheTools", () => {
       expect(result.success).toBe(true);
       expect(result.message).toContain("Cache warmed with essential WordPress data");
       expect(result.cache_entries_after_warming).toBe(50);
-      expect(result.warmed_data).toEqual(["Current user information", "Categories", "Tags", "Site settings"]);
+      expect(result.warmed_data).toEqual(["Categories", "Tags", "Site settings"]);
       expect(mockCachedClient.warmCache).toHaveBeenCalledWith();
     });
 

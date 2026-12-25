@@ -147,6 +147,16 @@ describe("MetricsCollector", () => {
       });
     });
 
+    it.each([[null], [undefined]])("records a request that resolves to %s as a success", async (value) => {
+      const client = { request: vi.fn().mockResolvedValue(value) };
+      collector.registerClient("site1", client);
+
+      await expect(client.request("DELETE", "posts/1")).resolves.toBe(value);
+
+      expect(mockMonitor.recordRequest).toHaveBeenCalledTimes(1);
+      expect(mockMonitor.recordRequest).toHaveBeenCalledWith(expect.any(Number), true);
+    });
+
     it("should handle client without request method", () => {
       const mockClient = {}; // No request method
 
@@ -275,6 +285,31 @@ describe("MetricsCollector", () => {
       expect(siteMetrics.isActive).toBe(true);
       expect(mockClient.getStats).toHaveBeenCalled();
       expect(mockCache.getStats).toHaveBeenCalled();
+    });
+
+    it("reads client stats from the `stats` getter WordPressClient exposes", () => {
+      const makeClient = (stats) => ({
+        get stats() {
+          return stats;
+        },
+      });
+      collector.registerClient(
+        "site1",
+        makeClient({ totalRequests: 10, successfulRequests: 8, failedRequests: 2, averageResponseTime: 100 }),
+      );
+      collector.registerClient(
+        "site2",
+        makeClient({ totalRequests: 5, successfulRequests: 5, failedRequests: 0, averageResponseTime: 300 }),
+      );
+
+      expect(collector.getSiteMetrics("site1")).toMatchObject({ isActive: true, client: { totalRequests: 10 } });
+      expect(collector.getAggregatedClientStats()).toMatchObject({
+        totalRequests: 15,
+        successfulRequests: 13,
+        failedRequests: 2,
+        averageResponseTime: 200,
+      });
+      expect(collector.compareSitePerformance().comparison.site1).toMatchObject({ requestCount: 10, errorRate: 0.2 });
     });
 
     it("should handle missing site", () => {

@@ -61,7 +61,7 @@ Request → Cache Check → API Call (if miss) → Cache Store → Response
 
 ### **Session Data (30 minute TTL)**
 
-- Authentication status, current user info
+- Authentication data (the current user is always read live, never cached)
 - Cache-Control: `private, max-age=1800`
 - **Why**: User-specific data, moderate stability
 
@@ -107,7 +107,6 @@ wp_cache_warm --site="site1"
 
 Warms cache with:
 
-- Current user information
 - Categories and tags
 - Site settings
 

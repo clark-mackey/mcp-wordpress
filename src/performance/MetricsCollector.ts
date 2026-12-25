@@ -43,6 +43,15 @@ export interface ToolExecutionContext {
  * Metrics Collector - Central hub for all performance data
  */
 /**
+ * A client's request statistics: from getStats() if it has one, else from the `stats` getter that
+ * WordPressClient exposes.
+ */
+function readClientStats(client: unknown): ClientStats | undefined {
+  const source = client as { getStats?: () => ClientStats; stats?: ClientStats } | null | undefined;
+  return typeof source?.getStats === "function" ? source.getStats() : source?.stats;
+}
+
+/**
  * True for an expected 4xx caller mistake (not found, forbidden, invalid input).
  * 401 (credentials rejected — every authenticated tool is unusable), 408 (timeout) and 429 (rate limited)
  * are operational problems and still count as failures.
@@ -228,9 +237,8 @@ export class MetricsCollector {
     const responseTimes: number[] = [];
 
     for (const [_siteId, client] of this.clientInstances) {
-      const clientObj = client as { getStats?: () => ClientStats };
-      if (clientObj && typeof clientObj.getStats === "function") {
-        const stats = clientObj.getStats();
+      const stats = readClientStats(client);
+      if (stats) {
         aggregated.totalRequests += stats.totalRequests || 0;
         aggregated.successfulRequests += stats.successfulRequests || 0;
         aggregated.failedRequests += stats.failedRequests || 0;
@@ -268,10 +276,9 @@ export class MetricsCollector {
       result.isActive = true;
     }
 
-    const client = this.clientInstances.get(siteId);
-    const clientObj = client as { getStats?: () => ClientStats } | undefined;
-    if (clientObj && typeof clientObj.getStats === "function") {
-      result.client = clientObj.getStats();
+    const clientStats = readClientStats(this.clientInstances.get(siteId));
+    if (clientStats) {
+      result.client = clientStats;
       result.isActive = true;
     }
 
@@ -524,7 +531,7 @@ export class MetricsCollector {
         const responseTime = Date.now() - startTime;
 
         // Check if response came from cache
-        const _fromCache = result.cached || false;
+        const _fromCache = result?.cached || false;
 
         this.monitor.recordRequest(responseTime, true);
         this.activeRequests.delete(requestId);

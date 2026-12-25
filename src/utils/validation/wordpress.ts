@@ -105,6 +105,29 @@ export function validatePaginationParams(params: { page?: unknown; per_page?: un
   return validated;
 }
 
+/** An ISO 8601 date with no UTC offset: date, then optional HH:mm, then optional seconds. */
+const OFFSET_FREE_ISO_DATE = /^(\d{4}-\d{2}-\d{2})(?:([Tt ]\d{2}:\d{2})(:\d{2}(?:\.\d+)?)?)?$/;
+
+/**
+ * Formats a post date for WordPress, which reads a date without an offset as the site's local time.
+ * Such a date must not go through Date#toISOString(), which would read it in this machine's timezone.
+ */
+function formatPostDate(input: string): string {
+  const date = new Date(input);
+  if (isNaN(date.getTime())) {
+    throw new Error("Invalid date");
+  }
+
+  const offsetFree = OFFSET_FREE_ISO_DATE.exec(input);
+  if (offsetFree) {
+    // WordPress requires a time with seconds; fill in only what is missing.
+    const [, day, time = "T00:00", seconds = ":00"] = offsetFree;
+    return `${day}${time}${seconds}`;
+  }
+
+  return date.toISOString();
+}
+
 /**
  * Validates complex post creation parameters
  */
@@ -183,12 +206,7 @@ export function validatePostParams(params: unknown, isUpdate = false): Record<st
   // Date validation for scheduled posts
   if (typedParams.date) {
     try {
-      const date = new Date(String(typedParams.date));
-      if (isNaN(date.getTime())) {
-        throw new Error("Invalid date");
-      }
-      // WordPress expects ISO 8601 format
-      validated.date = date.toISOString();
+      validated.date = formatPostDate(String(typedParams.date).trim());
     } catch {
       throw new WordPressAPIError(
         "Invalid date format. Use ISO 8601 format (YYYY-MM-DDTHH:mm:ss)",

@@ -164,11 +164,11 @@ export class CachedWordPressClient extends WordPressClient {
   }
 
   /**
-   * Get current user with session caching
+   * Get current user, never from the cache: callers use it to check that the login still works
    * Uses context=edit to ensure roles and capabilities are included
    */
   async getCurrentUser(): Promise<WordPressUser> {
-    return await this.request<WordPressUser>("GET", "users/me?context=edit");
+    return await super.request<WordPressUser>("GET", "users/me?context=edit");
   }
 
   /**
@@ -422,7 +422,6 @@ export class CachedWordPressClient extends WordPressClient {
       Promise.race([op().catch(() => null), new Promise<null>((resolve) => setTimeout(() => resolve(null), ms))]);
 
     const warmupOperations = [
-      withTimeout(() => this.getCurrentUser(), 10000),
       withTimeout(() => this.getCategories(), 10000),
       withTimeout(() => this.getTags(), 10000),
       withTimeout(() => this.getSiteSettings(), 10000),

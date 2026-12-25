@@ -21,6 +21,10 @@ don't add per-tool Zod schemas.
 WordPress terms have no trash, so the client's default `force=false` is always rejected; there is deliberately no
 `force` input. Keep the tool descriptions saying "Permanently deletes".
 
+**Post trash and dates**: a delete without `force` is answered with the trashed post (`status: "trash"`, no `deleted`
+key), which is success. A post `date` without a UTC offset is the site's local time and is sent to WordPress as written
+(missing time or seconds filled in), never converted through this machine's timezone; one with an offset is sent as UTC.
+
 **Registration contract**: each exported class (`src/tools/index.ts`) must implement
 `getTools(): { name, description, inputSchema, handler }[]`. `ToolRegistry.registerAllTools()` instantiates every class
 (some, like `CacheTools`/`PerformanceTools`, take the `wordpressClients` map in their constructor), converts each

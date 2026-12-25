@@ -158,7 +158,7 @@ describe("wp_cache_info configuration", () => {
     expect(info.ttl_presets.static_data).toBe("4 hours (site settings, user roles)");
     expect(info.ttl_presets.semi_static_data).toBe("2 hours (categories, tags, user profiles)");
     expect(info.ttl_presets.dynamic_data).toBe("15 minutes (posts, pages, comments)");
-    expect(info.ttl_presets.session_data).toBe("30 minutes (authentication, current user)");
+    expect(info.ttl_presets.session_data).toBe("30 minutes (authentication)");
     expect(info.ttl_presets.realtime_data).toBe("1 minute (real-time data)");
   });
 });
