@@ -42,8 +42,7 @@ export class SearchConsoleProvider {
 
   /**
    * Resolves the exact Search Console property URL for a given site URL.
-   * Search Console properties may be registered as http while the WordPress
-   * site runs on https — this matches by hostname regardless of scheme.
+   * Prefer a matching URL-prefix property, then a matching domain property.
    */
   async resolvePropertyUrl(siteUrl: string): Promise<string> {
     if (!this.verifiedSites) {
@@ -51,17 +50,26 @@ export class SearchConsoleProvider {
       this.verifiedSites = (res.data.siteEntry ?? []).map((s: { siteUrl?: string }) => s.siteUrl ?? "");
     }
 
-    const hostname = new URL(siteUrl).hostname;
-    const match = (this.verifiedSites ?? []).find((s) => {
+    const site = new URL(siteUrl);
+    const properties = this.verifiedSites ?? [];
+    const prefixes = properties.filter((property) => {
       try {
-        return new URL(s).hostname === hostname;
+        const url = new URL(property);
+        return url.origin === site.origin && site.pathname.startsWith(url.pathname);
       } catch {
         return false;
       }
     });
-
-    // Fall back to the original URL if no match found
-    return match ?? siteUrl;
+    prefixes.sort((a, b) => b.length - a.length);
+    const domain = properties
+      .filter((property) => property.startsWith("sc-domain:"))
+      .find((property) => {
+        const host = property.slice("sc-domain:".length).toLowerCase();
+        return site.hostname === host || site.hostname.endsWith(`.${host}`);
+      });
+    const match = prefixes[0] ?? domain;
+    if (!match) throw new Error(`No Search Console property matches ${siteUrl}`);
+    return match;
   }
 
   /**
@@ -73,6 +81,7 @@ export class SearchConsoleProvider {
     operator: "EQUALS" | "CONTAINS",
     expression: string,
     rowLimit: number,
+    page?: string,
   ): Promise<SearchAnalyticsRow[]> {
     const { startDate, endDate } = this.dateRange();
     try {
@@ -82,7 +91,10 @@ export class SearchConsoleProvider {
           startDate,
           endDate,
           dimensions: ["query"],
-          dimensionFilterGroups: [{ filters: [{ dimension: "QUERY", operator, expression }] }],
+          dimensionFilterGroups: [{ filters: [
+            { dimension: "QUERY", operator, expression },
+            ...(page ? [{ dimension: "PAGE", operator: "EQUALS", expression: page }] : []),
+          ] }],
           rowLimit,
         },
       });
@@ -96,13 +108,13 @@ export class SearchConsoleProvider {
    * Fetches real SERP positions for each keyword from Google Search Console.
    * Uses the last 28 days of data.
    */
-  async getPositions(siteUrl: string, keywords: string[]): Promise<SERPPositionData[]> {
+  async getPositions(siteUrl: string, keywords: string[], page?: string): Promise<SERPPositionData[]> {
     const resolvedUrl = await this.resolvePropertyUrl(siteUrl);
     const results: SERPPositionData[] = [];
 
     for (const keyword of keywords) {
       // EQUALS, because CONTAINS returns the best row of any longer query. Search Console stores queries in lower case.
-      const [row] = await this.queryRows(resolvedUrl, keyword, "EQUALS", keyword.trim().toLowerCase(), 1);
+      const [row] = await this.queryRows(resolvedUrl, keyword, "EQUALS", keyword.trim().toLowerCase(), 1, page);
 
       results.push({
         keyword,

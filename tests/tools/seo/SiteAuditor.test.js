@@ -152,6 +152,18 @@ describe("SiteAuditor", () => {
     });
   });
 
+  it("does not infer missing SEO descriptions, orphan pages or missing theme headings", async () => {
+    mockClient.getPosts.mockResolvedValue(Array.from({ length: 10 }, (_, i) => ({
+      ...samplePosts[0], id: i + 1, title: { rendered: `Post ${i}` },
+      content: { rendered: "<h2>Section</h2><p>Content</p>" }, excerpt: { rendered: "" },
+    })));
+    mockClient.getPages.mockResolvedValue([]);
+    const result = await siteAuditor.performSiteAudit({});
+    expect(result.issues.map((issue) => issue.id)).not.toContain("missing-meta-descriptions");
+    expect(result.issues.map((issue) => issue.id)).not.toContain("orphaned-content");
+    expect(result.issues.map((issue) => issue.id)).not.toContain("heading-structure");
+  });
+
   describe("Configuration", () => {
     it("should initialize with default configuration", () => {
       const defaultAuditor = new SiteAuditor(mockClient);
@@ -266,22 +278,11 @@ describe("SiteAuditor", () => {
       });
     });
 
-    it("should identify performance issues", async () => {
-      const params = { site: "test" };
-      const auditResult = await siteAuditor.performSiteAudit(params);
-
-      const performanceSection = auditResult.sections.find((s) => s.name === "Performance");
-      expect(performanceSection).toBeDefined();
-
-      // Performance analysis may find optimization opportunities
-      const performanceIssues = auditResult.issues.filter((i) => i.category === "performance");
-
-      // Validate performance issue structure
-      performanceIssues.forEach((issue) => {
-        expect(issue.category).toBe("performance");
-        expect(typeof issue.impact).toBe("string");
-        expect(issue.impact.length).toBeGreaterThan(0);
-      });
+    it("does not infer performance problems from counts of posts or images", async () => {
+      const result = await siteAuditor.performSiteAudit({ site: "test" });
+      expect(result.sections.find((section) => section.name === "Performance")).toBeUndefined();
+      expect(result.issues.filter((issue) => issue.category === "performance")).toEqual([]);
+      expect(result.recommendations.join(" ")).toContain("Performance was not checked");
     });
 
     it("should identify accessibility issues", async () => {
@@ -328,7 +329,7 @@ describe("SiteAuditor", () => {
         expect(recommendation.length).toBeGreaterThan(20);
         // Should contain action words (more flexible regex)
         expect(
-          /\b(add|improve|optimize|fix|update|review|implement|ensure|create|expand)\b/i.test(recommendation),
+          /\b(add|improve|optimize|fix|update|review|implement|ensure|create|expand|use)\b/i.test(recommendation),
         ).toBe(true);
       });
     });
@@ -494,12 +495,7 @@ describe("SiteAuditor", () => {
       const params = { site: "test" };
       const auditResult = await siteAuditor.performSiteAudit(params);
 
-      // The audit should complete without errors and include performance section
-      expect(auditResult).toBeDefined();
-      expect(Array.isArray(auditResult.sections)).toBe(true);
-
-      const perfSection = auditResult.sections.find((s) => s.name.toLowerCase().includes("performance"));
-      expect(perfSection).toBeDefined();
+      expect(auditResult.issues.find((issue) => issue.id === "external-dependencies")).toBeUndefined();
     });
   });
 

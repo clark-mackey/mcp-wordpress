@@ -18,6 +18,7 @@
 
 import { WordPressClient } from "@/client/api.js";
 import { LoggerFactory } from "@/utils/logger.js";
+import { WordPressAPIError } from "@/types/client.js";
 import type { InternalLinkSuggestion, SEOToolParams } from "@/types/seo.js";
 import type { WordPressPost } from "@/types/wordpress.js";
 
@@ -347,13 +348,18 @@ export class InternalLinkingSuggester {
   /**
    * Get all published posts
    */
-  async getAllPosts(params: SEOToolParams): Promise<WordPressPost[]> {
-    // In a real implementation, this would fetch from WordPress API
-    // const response = await this.client.getPosts({ per_page: 100, status: 'publish' });
-    // return response as WordPressPost[];
-
-    // For now, return empty array (tests will mock this method)
-    return [];
+  async getAllPosts(_params: SEOToolParams): Promise<WordPressPost[]> {
+    const posts: WordPressPost[] = [];
+    for (let page = 1; ; page++) {
+      try {
+        const batch = await this.client.getPosts({ per_page: 100, page, status: ["publish"] });
+        posts.push(...batch);
+        if (batch.length < 100) return posts;
+      } catch (error) {
+        if (page > 1 && error instanceof WordPressAPIError && error.code === "rest_post_invalid_page_number") return posts;
+        throw error;
+      }
+    }
   }
 
   /**

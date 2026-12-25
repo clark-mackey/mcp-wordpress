@@ -389,7 +389,7 @@ export class SEOTools {
   /**
    * Generates keyword suggestions derived from existing WordPress content.
    */
-  async keywordResearch(client: WordPressClient, params: SEOToolParams): Promise<KeywordResearchResult> {
+  async keywordResearch(client: WordPressClient, params: SEOToolParams): Promise<Omit<KeywordResearchResult, "suggestions"> & { suggestions: Array<Omit<KeywordSuggestion, "estimatedVolume"> & { estimatedVolume?: number }> }> {
     const siteLogger = LoggerFactory.tool("wp_seo_keyword_research", params.site);
 
     return await siteLogger.time("Keyword research", async () => {
@@ -757,7 +757,7 @@ export class SEOTools {
   private generateIntegrationRecommendations(testResult: {
     pluginDetected: string;
     canReadMetadata: boolean;
-    canWriteMetadata: boolean;
+    canWriteMetadata: "not tested" | boolean;
     samplePostsWithSEO: number;
     errors?: string[];
   }): string[] {
@@ -771,11 +771,11 @@ export class SEOTools {
 
     if (!testResult.canReadMetadata) {
       recommendations.push(
-        "SEO metadata reading failed. Check WordPress REST API permissions and ensure the detected SEO plugin exposes metadata via REST API",
+        "No successful SEO metadata read was recorded. Check for published posts and WordPress REST API permissions.",
       );
     }
 
-    if (!testResult.canWriteMetadata) {
+    if (testResult.canWriteMetadata === false) {
       recommendations.push(
         "SEO metadata writing failed. Verify user permissions for editing posts and pages via WordPress REST API",
       );
@@ -798,7 +798,7 @@ export class SEOTools {
     }
 
     if (recommendations.length === 0) {
-      recommendations.push("SEO integration is working well! All tests passed successfully.");
+      recommendations.push("SEO metadata reads succeeded. Write access was not tested.");
     }
 
     return recommendations;
@@ -823,12 +823,12 @@ export class SEOTools {
 
     if (provider) {
       const siteUrl = client.getSiteUrl();
-      const positions = await provider.getPositions(siteUrl, keywords);
+      const positions = await provider.getPositions(siteUrl, keywords, params.url as string | undefined);
       return {
         positions,
         ...(params.url !== undefined && { targetUrl: params.url }),
         searchEngine: "google",
-        ...(params.location !== undefined && { location: params.location }),
+        ...(params.location !== undefined && { upgradeNote: "Location was not applied to Search Console data." }),
         trackedAt: new Date().toISOString(),
         dataSource: "google-search-console",
       };
@@ -872,12 +872,11 @@ export class SEOTools {
       positions,
       ...(params.url !== undefined && { targetUrl: params.url }),
       searchEngine: params.searchEngine ?? "google",
-      ...(params.location !== undefined && { location: params.location }),
       trackedAt: new Date().toISOString(),
       dataSource: "wordpress-content-analysis",
       upgradeNote:
         "Positions are estimated from WordPress content coverage. " +
-        "Set SEO_PROVIDER_SEARCH_CONSOLE=true or SEO_PROVIDER_DATAFORSEO=true for live SERP data.",
+        "Set SEO_PROVIDER_SEARCH_CONSOLE=true for Search Console data. Location is not applied.",
     };
   }
 
@@ -885,7 +884,7 @@ export class SEOTools {
   // Keyword research helpers
   // ---------------------------------------------------------------------------
 
-  private async computeKeywordResearch(client: WordPressClient, params: SEOToolParams): Promise<KeywordResearchResult> {
+  private async computeKeywordResearch(client: WordPressClient, params: SEOToolParams): Promise<Omit<KeywordResearchResult, "suggestions"> & { suggestions: Array<Omit<KeywordSuggestion, "estimatedVolume"> & { estimatedVolume?: number }> }> {
     const seed = params.seedKeyword as string;
     const maxResults = params.maxResults ?? 20;
 
@@ -967,13 +966,13 @@ export class SEOTools {
 
     return {
       seedKeyword: seed,
-      suggestions: deduped.slice(0, maxResults),
+      suggestions: deduped.slice(0, maxResults).map(({ estimatedVolume: _estimatedVolume, ...suggestion }) => suggestion),
       totalSuggestions: deduped.length,
       researchedAt: new Date().toISOString(),
       dataSource: "wordpress-content-analysis",
       upgradeNote:
-        "Volume and difficulty are estimated from WordPress content coverage. " +
-        "Set SEO_PROVIDER_AHREFS=true or SEO_PROVIDER_DATAFORSEO=true for real search volume data.",
+        "Difficulty is estimated from WordPress content coverage, not search data. " +
+        "Set SEO_PROVIDER_SEARCH_CONSOLE=true for Search Console data.",
     };
   }
 

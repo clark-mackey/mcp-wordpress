@@ -194,23 +194,15 @@ describe("handleGenerateMetadata()", () => {
 });
 
 describe("handleBulkUpdateMetadata()", () => {
-  it("propagates errors from SEOTools.bulkUpdateMetadata", async () => {
-    seoMock.bulkUpdateMetadata.mockRejectedValue(new Error("bulk error"));
-    await expect(
-      handleBulkUpdateMetadata(mockClient, { postIds: [1, 2], updates: {}, dryRun: true, site: "s1" }),
-    ).rejects.toThrow("bulk error");
-  });
-
-  it("returns bulk operation result", async () => {
-    const expected = { success: 2, failed: 0 };
-    seoMock.bulkUpdateMetadata.mockResolvedValue(expected);
-    const result = await handleBulkUpdateMetadata(mockClient, {
-      postIds: [1, 2],
-      updates: {},
-      dryRun: true,
-      site: "s1",
+  it("previews requested values alongside current REST metadata and reports failed reads", async () => {
+    const client = { getPost: vi.fn().mockResolvedValueOnce({ meta: { _title: "Old" } })
+      .mockRejectedValueOnce(new Error("Unavailable")) };
+    const result = await handleBulkUpdateMetadata(client, {
+      postIds: [1, 2], updates: { title: "New" }, dryRun: true,
     });
-    expect(result).toEqual(expected);
+    expect(client.getPost).toHaveBeenCalledWith(1, "edit");
+    expect(result.previews).toEqual([{ postId: 1, currentMeta: { _title: "Old" }, proposed: { title: "New" } }]);
+    expect(result.errors).toEqual([{ postId: 2, error: "Unavailable" }]);
   });
 
   it("refuses a real run because the bulk updater does not save anything", async () => {
