@@ -185,6 +185,16 @@ describe("RedirectionTools", () => {
       expect(error.statusCode).toBe(401);
       expect(error.message).toBe("Failed to list Redirection redirects: Invalid application password");
     });
+
+    it("reports a 403 rest_not_logged_in as a refused login", async () => {
+      client.requestWithMetadata.mockRejectedValueOnce(
+        new WordPressAPIError("You are not logged in", 403, "rest_not_logged_in"),
+      );
+      const error = await run("wp_redirection_list_redirects", {}).catch((caught) => caught);
+      expect(error).toBeInstanceOf(WordPressAPIError);
+      expect(error.code).toBe("rest_not_logged_in");
+      expect(error.message).toBe("Failed to list Redirection redirects: You are not logged in");
+    });
   });
 
   it("wp_redirection_list_groups lists groups with their modules", async () => {
@@ -314,6 +324,13 @@ describe("RedirectionTools", () => {
       );
       await expect(run("wp_redirection_update_redirect", { id: 3, target: "/team/" })).resolves.toContain(
         "Redirect 3 updated and verified",
+      );
+    });
+
+    it("fails when a literal entity in the requested title was stored decoded", async () => {
+      state.alterOnSave = (item) => ({ ...item, title: "Q&A" });
+      await expect(run("wp_redirection_update_redirect", { id: 3, title: "Q&amp;A" })).rejects.toThrow(
+        /- title: sent "Q&amp;A", stored "Q&A"/,
       );
     });
 

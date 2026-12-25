@@ -249,6 +249,16 @@ describe("SEOPressTools", () => {
       expect(error.message).toBe("Failed to get SEOPress titles settings: Invalid application password");
     });
 
+    it("reports a 403 rest_not_logged_in as a refused login", async () => {
+      client.requestWithMetadata.mockRejectedValue(
+        new WordPressAPIError("You are not logged in", 403, "rest_not_logged_in"),
+      );
+      const error = await run("wp_seopress_get_settings", { section: "titles" }).catch((caught) => caught);
+      expect(error).toBeInstanceOf(WordPressAPIError);
+      expect(error.code).toBe("rest_not_logged_in");
+      expect(error.message).toBe("Failed to get SEOPress titles settings: You are not logged in");
+    });
+
     it("explains a permission denial", async () => {
       await expect(run("wp_seopress_get_post_seo", { id: 99 })).rejects.toThrow("not permitted");
     });
@@ -357,6 +367,25 @@ describe("SEOPressTools", () => {
       expect(client.put).not.toHaveBeenCalled();
     });
 
+    it.each([
+      ["401", new WordPressAPIError("Invalid application password", 401)],
+      ["403 rest_not_logged_in", new WordPressAPIError("You are not logged in", 403, "rest_not_logged_in")],
+    ])("keeps the status of a refused login (%s) from the media lookup", async (_label, refused) => {
+      const { statusCode, message } = refused;
+      client.getMediaItem.mockRejectedValueOnce(refused);
+      const error = await run("wp_seopress_update_social", { id: 42, facebook_image_id: 7 }).catch((caught) => caught);
+      expect(error).toBeInstanceOf(WordPressAPIError);
+      expect(error.statusCode).toBe(statusCode);
+      expect(error.message).toContain(`Media item 7 could not be read: ${message}`);
+    });
+
+    it("does not explain a forbidden media item as a SEOPress permission problem", async () => {
+      client.getMediaItem.mockRejectedValueOnce(new WordPressAPIError("Forbidden", 403, "rest_forbidden"));
+      const error = await run("wp_seopress_update_social", { id: 42, facebook_image_id: 7 }).catch((caught) => caught);
+      expect(error.message).toContain("Media item 7 could not be read: Forbidden");
+      expect(error.message).not.toContain("SEOPress settings may block");
+    });
+
     it("rejects media that is not an image", async () => {
       await expect(run("wp_seopress_update_social", { id: 42, x_image_id: 8 })).rejects.toThrow("is not an image");
       expect(client.put).not.toHaveBeenCalled();
@@ -401,6 +430,16 @@ describe("SEOPressTools", () => {
   });
 
   describe("wp_seopress_list_issues", () => {
+    it("requests each listing with a unique URL, so a page cache cannot answer it", async () => {
+      await run("wp_seopress_list_issues", { issue: "missing_title", post_types: ["pages"] });
+      await run("wp_seopress_list_issues", { issue: "missing_title", post_types: ["pages"] });
+
+      const urls = client.requestWithMetadata.mock.calls.map(([, url]) => url);
+      expect(urls).toHaveLength(2);
+      expect(urls[0]).toMatch(/^pages\?.*&_nocache=[\w-]+$/);
+      expect(urls[1]).not.toBe(urls[0]);
+    });
+
     it("uses REST meta when present and falls back to the SEOPress route otherwise", async () => {
       state.meta.set(1, { _seopress_titles_title: "Has title" });
       state.listItems.pages = [

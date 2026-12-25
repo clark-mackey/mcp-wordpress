@@ -274,7 +274,7 @@ async function checkConflicts(client: WordPressClient, wanted: Wanted, selfId?: 
 function mismatches(item: Redirect, wanted: Wanted): string[] {
   // Some sites store titles entity-encoded ("a -&gt; b" for "a -> b").
   const storedTitle = item.title ?? "";
-  const sameTitle = decodeHtmlEntities(storedTitle) === decodeHtmlEntities(wanted.title);
+  const sameTitle = storedTitle === wanted.title || decodeHtmlEntities(storedTitle) === wanted.title;
   const checks: Array<[string, unknown, unknown]> = [
     ["source", item.url === decoded(wanted.url) ? wanted.url : item.url, wanted.url],
     ["target", targetOf(item), wanted.target],
@@ -307,7 +307,8 @@ function throwRedirectionError(prefix: string, error: unknown): never {
   if (error instanceof WordPressAPIError && error.statusCode === 404) {
     throw new Error(`${prefix}: the Redirection REST route was not found. Is the Redirection plugin active?`);
   }
-  if (error instanceof WordPressAPIError && error.statusCode === 403) {
+  // Hosts that strip the login header can answer 403 rest_not_logged_in: a refused login, not a role problem.
+  if (error instanceof WordPressAPIError && error.statusCode === 403 && error.code !== "rest_not_logged_in") {
     throw new Error(
       `${prefix}: not permitted (${error.message}). Redirection's API needs the capability set by its ` +
         "redirection_role filter (manage_options by default), and a site access policy may block this route.",

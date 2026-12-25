@@ -38,13 +38,12 @@ export function assertNotPageCached(headers: Record<string, string> | undefined,
   }
 }
 
-/**
- * GET without the client cache, so a read-back after a write shows what WordPress stored. The unique
- * query value gives page caches that ignore the NO_CACHE headers a URL they have not stored.
- */
+/** Adds a unique query value, so page caches that ignore the NO_CACHE headers get a URL they have not stored. */
+export const uncachedUrl = (url: string): string => `${url}${url.includes("?") ? "&" : "?"}_nocache=${randomUUID()}`;
+
+/** GET without the client cache, so a read-back after a write shows what WordPress stored. */
 export async function readFresh<T>(client: WordPressClient, url: string, label: string): Promise<T> {
-  const freshUrl = `${url}${url.includes("?") ? "&" : "?"}_nocache=${randomUUID()}`;
-  const response = await client.requestWithMetadata<T>("GET", freshUrl, null, NO_CACHE);
+  const response = await client.requestWithMetadata<T>("GET", uncachedUrl(url), null, NO_CACHE);
   assertNotPageCached(response.headers, label);
   return response.data;
 }
