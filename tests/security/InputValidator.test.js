@@ -390,6 +390,42 @@ describe("isUnsafeWordPressContent", () => {
     );
   });
 
+  it.each([
+    ["a comment", '<!-- <script type="application/ld+json"> --><script>alert(1)</script>'],
+    ["a comment closed with --!>", '<!-- <script type="application/json"> --!><a href="javascript:x">y</a></script>'],
+    ["an attribute value", `<a title='<script type="application/json">' onclick="x()" b='</script>'>y</a>`],
+    ["a textarea", '<textarea><script type="application/json"></textarea><img src=x onerror=alert(1)></script>'],
+    [
+      "a textarea, with a link",
+      '<textarea><script type="application/json"></textarea><a href="javascript:x">y</a></script>',
+    ],
+    [
+      "an attribute value, with a link",
+      `<a title='<script type="application/json">' href = " javascript:x" b='</script>'>y</a>`,
+    ],
+    ["a bogus comment, with a link", '<! <script type="application/json"><a href=javascript:x>y</a></script>'],
+  ])("rejects markup hidden behind a JSON opener inside %s", (_where, payload) => {
+    expect(isUnsafeWordPressContent(payload)).toBe(true);
+  });
+
+  it("allows an arrow in JSON-LD text, also after a block comment", () => {
+    const block =
+      '<!-- wp:html --><script type="application/ld+json">{"text":"Open --> Save"}</script><!-- /wp:html -->';
+    expect(isUnsafeWordPressContent(block)).toBe(false);
+  });
+
+  it("allows JSON-LD that mentions javascript: without a link to it", () => {
+    const text = '{"text":"<p>JavaScript: the basics</p>","url":"https://example.com/?q=","name":"JavaScript: intro"}';
+    expect(isUnsafeWordPressContent(`<script type="application/ld+json">${text}</script>`)).toBe(false);
+  });
+
+  it("checks content with very many JSON blocks quickly", () => {
+    const content = '<script type="application/json">{}</script>'.repeat(20000);
+    const start = Date.now();
+    expect(isUnsafeWordPressContent(content)).toBe(false);
+    expect(Date.now() - start).toBeLessThan(2000);
+  });
+
   it("still rejects handlers and javascript: URLs outside JSON blocks", () => {
     expect(isUnsafeWordPressContent(`${ld}<a onclick="x()">y</a>`)).toBe(true);
     expect(isUnsafeWordPressContent(`${ld}<a href="javascript:x">y</a>`)).toBe(true);

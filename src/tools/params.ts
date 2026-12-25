@@ -28,7 +28,7 @@ export function pageHint(count: number, params: Record<string, unknown>): string
   const page = Number(params.page) || 1;
   return (
     `\n\n📄 Page ${page} is full (${perPage} per page) — more may exist; ` +
-    `request \`page=${page + 1}\` or raise \`per_page\` (max 100).`
+    `request \`page=${page + 1}\`${perPage < 100 ? " or raise `per_page` (max 100)" : ""}.`
   );
 }
 

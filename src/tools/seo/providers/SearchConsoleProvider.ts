@@ -1,4 +1,5 @@
 import { google } from "googleapis";
+import { getErrorMessage } from "@/utils/error.js";
 import type { SERPPositionData, KeywordSuggestion } from "../../../types/seo.js";
 
 type SearchAnalyticsRow = {
@@ -64,55 +65,55 @@ export class SearchConsoleProvider {
   }
 
   /**
+   * Query rows of the last 28 days. An API error is thrown, never turned into "no data", which reads as not ranking.
+   */
+  private async queryRows(
+    siteUrl: string,
+    keyword: string,
+    operator: "EQUALS" | "CONTAINS",
+    expression: string,
+    rowLimit: number,
+  ): Promise<SearchAnalyticsRow[]> {
+    const { startDate, endDate } = this.dateRange();
+    try {
+      const response = await this.webmasters.searchanalytics.query({
+        siteUrl,
+        requestBody: {
+          startDate,
+          endDate,
+          dimensions: ["query"],
+          dimensionFilterGroups: [{ filters: [{ dimension: "QUERY", operator, expression }] }],
+          rowLimit,
+        },
+      });
+      return response.data.rows ?? [];
+    } catch (error) {
+      throw new Error(`Search Console query for "${keyword}" failed: ${getErrorMessage(error)}`);
+    }
+  }
+
+  /**
    * Fetches real SERP positions for each keyword from Google Search Console.
    * Uses the last 28 days of data.
    */
   async getPositions(siteUrl: string, keywords: string[]): Promise<SERPPositionData[]> {
-    const { startDate, endDate } = this.dateRange();
     const resolvedUrl = await this.resolvePropertyUrl(siteUrl);
     const results: SERPPositionData[] = [];
 
     for (const keyword of keywords) {
-      try {
-        const response = await this.webmasters.searchanalytics.query({
-          siteUrl: resolvedUrl,
-          requestBody: {
-            startDate,
-            endDate,
-            dimensions: ["query"],
-            dimensionFilterGroups: [
-              {
-                filters: [{ dimension: "QUERY", operator: "CONTAINS", expression: keyword }],
-              },
-            ],
-            rowLimit: 1,
-          },
-        });
+      // EQUALS, because CONTAINS returns the best row of any longer query. Search Console stores queries in lower case.
+      const [row] = await this.queryRows(resolvedUrl, keyword, "EQUALS", keyword.trim().toLowerCase(), 1);
 
-        const row: SearchAnalyticsRow | undefined = response.data.rows?.[0];
-
-        results.push({
-          keyword,
-          estimatedPosition: row?.position != null ? Math.round(row.position) : null,
-          matchingPosts: [],
-          contentScore: 0,
-          checkedAt: new Date().toISOString(),
-          clicks: row?.clicks ?? 0,
-          impressions: row?.impressions ?? 0,
-          ctr: row?.ctr ?? 0,
-        });
-      } catch {
-        results.push({
-          keyword,
-          estimatedPosition: null,
-          matchingPosts: [],
-          contentScore: 0,
-          checkedAt: new Date().toISOString(),
-          clicks: 0,
-          impressions: 0,
-          ctr: 0,
-        });
-      }
+      results.push({
+        keyword,
+        estimatedPosition: row?.position != null ? Math.round(row.position) : null,
+        matchingPosts: [],
+        contentScore: 0,
+        checkedAt: new Date().toISOString(),
+        clicks: row?.clicks ?? 0,
+        impressions: row?.impressions ?? 0,
+        ctr: row?.ctr ?? 0,
+      });
     }
 
     return results;
@@ -123,48 +124,28 @@ export class SearchConsoleProvider {
    * sorted by impressions descending, mapped to KeywordSuggestion format.
    */
   async getTopQueries(siteUrl: string, seedKeyword: string, limit = 25): Promise<KeywordSuggestion[]> {
-    const { startDate, endDate } = this.dateRange();
     const resolvedUrl = await this.resolvePropertyUrl(siteUrl);
 
-    try {
-      const response = await this.webmasters.searchanalytics.query({
-        siteUrl: resolvedUrl,
-        requestBody: {
-          startDate,
-          endDate,
-          dimensions: ["query"],
-          dimensionFilterGroups: [
-            {
-              filters: [{ dimension: "QUERY", operator: "CONTAINS", expression: seedKeyword }],
-            },
-          ],
-          rowLimit: limit,
-        },
-      });
+    const rows = await this.queryRows(resolvedUrl, seedKeyword, "CONTAINS", seedKeyword, limit);
 
-      const rows: SearchAnalyticsRow[] = response.data.rows ?? [];
+    // Sort by impressions descending (API doesn't guarantee order)
+    rows.sort((a, b) => (b.impressions ?? 0) - (a.impressions ?? 0));
 
-      // Sort by impressions descending (API doesn't guarantee order)
-      rows.sort((a, b) => (b.impressions ?? 0) - (a.impressions ?? 0));
+    return rows.map((row) => {
+      const query = row.keys?.[0] ?? seedKeyword;
+      const impressions = row.impressions ?? 0;
+      const position = row.position ?? 50;
+      const isSeed = query === seedKeyword;
 
-      return rows.map((row) => {
-        const query = row.keys?.[0] ?? seedKeyword;
-        const impressions = row.impressions ?? 0;
-        const position = row.position ?? 50;
-        const isSeed = query === seedKeyword;
-
-        return {
-          keyword: query,
-          type: isSeed ? "seed" : "related",
-          estimatedVolume: impressions,
-          // High position (rank 1-10) = high difficulty; lower ranks = lower difficulty
-          difficulty: Math.min(100, Math.max(0, Math.round(100 - (position / 100) * 100))),
-          relevance: isSeed ? 100 : 80,
-          existingCoverage: row.clicks ?? 0,
-        } satisfies KeywordSuggestion;
-      });
-    } catch {
-      return [];
-    }
+      return {
+        keyword: query,
+        type: isSeed ? "seed" : "related",
+        estimatedVolume: impressions,
+        // High position (rank 1-10) = high difficulty; lower ranks = lower difficulty
+        difficulty: Math.min(100, Math.max(0, Math.round(100 - (position / 100) * 100))),
+        relevance: isSeed ? 100 : 80,
+        existingCoverage: row.clicks ?? 0,
+      } satisfies KeywordSuggestion;
+    });
   }
 }

@@ -86,7 +86,32 @@ describe("SEOWordPressClient", () => {
       await client.initializeSEO();
 
       expect(client.detectedPlugin).toBe("yoast");
-      expect(mockWordPressClient.get).toHaveBeenCalledWith("/wp/v2/plugins");
+      expect(mockWordPressClient.get).toHaveBeenCalledWith("plugins");
+    });
+
+    it("requests the plugins route once under /wp-json/wp/v2", async () => {
+      const fetchMock = vi.fn(
+        async () =>
+          new globalThis.Response(JSON.stringify([{ plugin: "wp-seopress/seopress", status: "active" }]), {
+            status: 200,
+            headers: { "content-type": "application/json" },
+          }),
+      );
+      vi.stubGlobal("fetch", fetchMock);
+      try {
+        const realClient = new SEOWordPressClient({
+          baseUrl: "https://test.example.com",
+          auth: { method: "app-password", username: "testuser", appPassword: "test password" },
+        });
+        await realClient.initializeSEO();
+
+        expect(fetchMock.mock.calls.map(([url]) => String(url))).toEqual([
+          "https://test.example.com/wp-json/wp/v2/plugins",
+        ]);
+        expect(realClient.detectedPlugin).toBe("seopress");
+      } finally {
+        vi.unstubAllGlobals();
+      }
     });
 
     it("should detect RankMath SEO plugin", async () => {
@@ -834,7 +859,70 @@ describe("SEOWordPressClient", () => {
     });
   });
 
+  describe("Yoast data beside `meta` (actual REST response shape)", () => {
+    const post = {
+      id: 7,
+      title: { rendered: "Plain" },
+      excerpt: { rendered: "<p>Plain excerpt</p>" },
+      meta: { footnotes: "" },
+      yoast_head_json: { title: "Yoast title", description: "Yoast description", og_title: "OG title" },
+    };
+
+    beforeEach(async () => {
+      mockWordPressClient.get.mockResolvedValueOnce([{ plugin: "wordpress-seo/wp-seo", status: "active" }]);
+      await client.initializeSEO();
+    });
+
+    it.each([
+      ["an object", post.meta],
+      ["an empty array", []],
+    ])("reads it when meta is %s", async (_label, meta) => {
+      mockWordPressClient.getPost.mockResolvedValueOnce({ ...post, meta });
+
+      const result = await client.getSEOMetadata(7);
+
+      expect(result).toMatchObject({
+        plugin: "yoast",
+        title: "Yoast title",
+        description: "Yoast description",
+        openGraph: { title: "OG title" },
+        raw: post.yoast_head_json,
+      });
+    });
+
+    it("counts the post as having SEO data in the integration test", async () => {
+      client.getPosts = vi.fn().mockResolvedValue([{ id: 7 }]);
+      mockWordPressClient.getPost.mockResolvedValue(post);
+
+      await expect(client.testSEOIntegration()).resolves.toMatchObject({
+        pluginDetected: "yoast",
+        canReadMetadata: true,
+        samplePostsWithSEO: 1,
+      });
+    });
+  });
+
   describe("testSEOIntegration", () => {
+    it("does not report metadata as readable when every read failed", async () => {
+      client.getPosts = vi.fn().mockResolvedValue([{ id: 7 }, { id: 8 }]);
+      client.getSEOMetadata = vi.fn().mockRejectedValue(new Error("Forbidden"));
+
+      const result = await client.testSEOIntegration();
+
+      expect(result.canReadMetadata).toBe(false);
+      expect(result.errors).toContain("Failed to read SEO data for post 7: Forbidden");
+    });
+
+    it("reports metadata as readable when at least one read succeeded", async () => {
+      client.getPosts = vi.fn().mockResolvedValue([{ id: 7 }, { id: 8 }]);
+      client.getSEOMetadata = vi
+        .fn()
+        .mockResolvedValueOnce({ title: null, description: null })
+        .mockRejectedValueOnce(new Error("Forbidden"));
+
+      await expect(client.testSEOIntegration()).resolves.toMatchObject({ canReadMetadata: true });
+    });
+
     it("reads sample posts but never writes to them", async () => {
       client.getPosts = vi.fn().mockResolvedValue([{ id: 7 }]);
       client.getSEOMetadata = vi.fn().mockResolvedValue({ title: "T", description: "D" });

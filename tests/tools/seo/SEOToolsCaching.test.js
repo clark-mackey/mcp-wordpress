@@ -39,7 +39,11 @@ describe("SEO result caching", () => {
     vi.setSystemTime(new Date("2026-10-11T08:00:00Z"));
     tools = new SEOTools();
     post = postFor(9201);
-    client = { getPost: vi.fn(async () => post) };
+    client = {
+      getPost: vi.fn(async () => post),
+      getSiteUrl: () => "https://example.com",
+      getSiteSettings: vi.fn(async () => ({ title: "Example" })),
+    };
   });
 
   afterEach(() => {
@@ -79,6 +83,14 @@ describe("SEO result caching", () => {
     await schema(["speed"]);
 
     expect(generate).toHaveBeenCalledTimes(3);
+  });
+
+  it("keys schema markup by the site title", async () => {
+    const schema = () => tools.generateSchema(client, { postId: 9201, site: "s1", schemaType: "Organization" });
+
+    expect((await schema()).name).toBe("Example");
+    client.getSiteSettings.mockResolvedValue({ title: "Renamed" });
+    expect((await schema()).name).toBe("Renamed");
   });
 
   it("keys generated metadata by focus keywords and post edits", async () => {

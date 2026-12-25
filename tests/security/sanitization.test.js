@@ -23,11 +23,19 @@ describe("Enhanced HTML Sanitization Security Tests", () => {
       expect(result).not.toContain("<script");
     });
 
-    test("should remove script tags with whitespace variations", () => {
+    test("should escape script tags with whitespace variations, which browsers read as text", () => {
       const malicious = '< script >alert("xss")</ script >';
       const result = sanitizeHtml(malicious);
-      expect(result).toBe("alert(&quot;xss&quot;)");
-      expect(result).not.toContain("<script");
+      expect(result).toBe("&lt; script &gt;alert(&quot;xss&quot;)&lt;/ script &gt;");
+      expect(result).not.toContain("<");
+    });
+
+    test.each([
+      ["between < 10 and 20 > 5", "between &lt; 10 and 20 &gt; 5"],
+      ["if a <5 or b> 7", "if a &lt;5 or b&gt; 7"],
+      ["a < b and c > d", "a &lt; b and c &gt; d"],
+    ])("should keep the text of a comparison: %s", (text, expected) => {
+      expect(sanitizeHtml(text)).toBe(expected);
     });
 
     test("should remove self-closing script tags", () => {
@@ -111,6 +119,21 @@ describe("Enhanced HTML Sanitization Security Tests", () => {
       const result = sanitizeHtml(malicious);
       expect(result).toBe("<img>");
       expect(result).not.toContain("data:");
+    });
+
+    test.each([
+      ["line feed", "java\nscript:alert(1)"],
+      ["carriage return", "java\rscript:alert(1)"],
+      ["CRLF", "java\r\nscript:alert(1)"],
+      ["line feed before the colon", "javascript\n:alert(1)"],
+      ["leading control character", "\u0001javascript:alert(1)"],
+    ])("should remove a javascript: protocol hidden by a %s", (_name, url) => {
+      expect(sanitizeHtml(`<a href="${url}">Link</a>`)).toBe("<a>Link</a>");
+    });
+
+    test("should keep a safe URL surrounded by line breaks", () => {
+      const result = sanitizeHtml('<a href="\nhttps://example.com/\n">Link</a>');
+      expect(result).toContain("https://example.com/");
     });
 
     test("should handle protocols with whitespace", () => {
@@ -235,6 +258,12 @@ describe("Enhanced HTML Sanitization Security Tests", () => {
       const messy = "<p>  Multiple    spaces   </p>";
       const result = sanitizeHtml(messy);
       expect(result).toBe("<p> Multiple spaces </p>");
+    });
+
+    test("should keep line breaks while collapsing other whitespace", () => {
+      expect(sanitizeHtml("\n First  line\t one\n\nSecond\u00a0 line\r\nThird \n")).toBe(
+        "First line one\n\nSecond line\r\nThird",
+      );
     });
   });
 

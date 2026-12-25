@@ -257,8 +257,8 @@ export function sanitizeHtml(html: string): string {
     }
   }
 
-  // Final cleanup: normalize whitespace
-  return result.replace(/\s+/g, " ").trim();
+  // Final cleanup: normalize whitespace, keeping line breaks (WordPress turns them into paragraphs)
+  return result.replace(/[^\S\r\n]+/g, " ").trim();
 }
 
 /**
@@ -280,21 +280,18 @@ function parseHtmlTag(
   let i = startIndex + 1;
   let isClosing = false;
 
-  // Skip whitespace
-  while (i < html.length && /\s/.test(html[i])) i++;
-
   // Check for closing tag
-  if (i < html.length && html[i] === "/") {
+  if (html[i] === "/") {
     isClosing = true;
     i++;
-    while (i < html.length && /\s/.test(html[i])) i++;
   }
+
+  // As in browsers, a tag name follows directly and starts with a letter; "a < b" and "<5" are text
+  if (!/[a-zA-Z]/.test(html[i] ?? "")) return null;
 
   // Parse tag name
   const tagNameStart = i;
   while (i < html.length && /[a-zA-Z0-9]/.test(html[i])) i++;
-
-  if (i === tagNameStart) return null; // No valid tag name
 
   const tagName = html.substring(tagNameStart, i);
   const attributes: Array<{ name: string; value: string | null }> = [];
@@ -386,6 +383,9 @@ function isValidUrl(url: string, safeProtocols: Set<string>): boolean {
   // Remove whitespace
   url = url.trim();
   if (!url) return false;
+
+  // Browsers drop line breaks inside a URL and control characters around it, which can rebuild a blocked protocol
+  if (/\p{Cc}/u.test(url)) return false;
 
   // Allow relative URLs
   if (url.startsWith("/") || url.startsWith("./") || url.startsWith("../")) {

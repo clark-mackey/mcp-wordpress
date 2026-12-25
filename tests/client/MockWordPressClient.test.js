@@ -2,7 +2,7 @@
  * Tests for MockWordPressClient
  */
 
-import { describe, it, expect } from "vitest";
+import { describe, it, expect, vi } from "vitest";
 import { MockWordPressClient } from "@/client/MockWordPressClient.js";
 
 const config = {
@@ -20,6 +20,19 @@ describe("MockWordPressClient", () => {
   describe("authenticate()", () => {
     it("returns true without making network calls", async () => {
       expect(await client.authenticate()).toBe(true);
+    });
+  });
+
+  describe("requestWithMetadata()", () => {
+    it("answers the live login check with the demo user without making network calls", async () => {
+      const fetchSpy = vi.spyOn(globalThis, "fetch").mockRejectedValue(new Error("network access"));
+      try {
+        const { data } = await client.requestWithMetadata("GET", "users/me?context=edit");
+        expect(data).toEqual(await client.getCurrentUser());
+        expect(fetchSpy).not.toHaveBeenCalled();
+      } finally {
+        fetchSpy.mockRestore();
+      }
     });
   });
 

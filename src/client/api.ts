@@ -67,6 +67,8 @@ import { CommentsOperations } from "./operations/comments.js";
 import { TaxonomiesOperations } from "./operations/taxonomies.js";
 import { SiteOperations } from "./operations/site.js";
 
+/** Error code for a write that got a success status but no JSON, so its outcome is unknown. */
+export const INVALID_JSON_RESPONSE = "INVALID_JSON_RESPONSE";
 /** Header the companion mu-plugin reads when the host strips Authorization. Keep in step with bin/connect.js. */
 export const AUTH_FALLBACK_HEADER = "X-MCP-WP-Auth";
 /**
@@ -75,7 +77,11 @@ export const AUTH_FALLBACK_HEADER = "X-MCP-WP-Auth";
  */
 export const isAbsoluteHttpUrl = (endpoint: string): boolean => /^https?:/i.test(endpoint);
 /** Credential headers fetch would forward on a cross-origin redirect (it strips only Authorization). */
-const REDIRECT_UNSAFE_AUTH_HEADERS = new Set([AUTH_FALLBACK_HEADER, "X-API-Key", "X-WP-Nonce"].map((h) => h.toLowerCase()));
+const REDIRECT_UNSAFE_AUTH_HEADERS = new Set(
+  [AUTH_FALLBACK_HEADER, "X-API-Key", "X-WP-Nonce"].map((h) => h.toLowerCase()),
+);
+const hasRedirectUnsafeHeader = (headers: Record<string, string>): boolean =>
+  Object.keys(headers).some((name) => REDIRECT_UNSAFE_AUTH_HEADERS.has(name.toLowerCase()));
 
 /**
  * WordPress REST API Client
@@ -643,7 +649,9 @@ export class WordPressClient implements IWordPressClient {
     // and callers may pass their own via options.headers).
     // ponytail: refuses same-origin redirects too; following same-origin hops manually is the upgrade
     // if a host's trailing-slash or canonical redirect ever breaks API-key or cookie auth.
-    const blockRedirects = Object.keys(baseHeaders).some((name) => REDIRECT_UNSAFE_AUTH_HEADERS.has(name.toLowerCase()));
+    // Writes are handled manually as well: fetch follows a 303 (and, for a POST, a 301/302) with a GET
+    // and no body, so a write would return the public list and look successful.
+    const blockRedirects = method !== "GET" || hasRedirectUnsafeHeader(baseHeaders);
 
     const requestTimeout = options.timeout || this.timeout;
     const configuredRetries =
@@ -683,16 +691,7 @@ export class WordPressClient implements IWordPressClient {
       try {
         log.debug(`API Request: ${method} ${url}${attempt > 0 ? ` (attempt ${attempt + 1})` : ""}`);
 
-        const response = await fetch(url, fetchOptions);
-
-        if (blockRedirects && response.status >= 300 && response.status < 400 && response.status !== 304) {
-          throw new WordPressAPIError(
-            `The site redirected to ${response.headers.get("location") ?? "another address"}. ` +
-              "Run npm run connect again with that final address as the Site URL.",
-            response.status,
-            "REDIRECT_BLOCKED",
-          );
-        }
+        const response = await this.fetchWithSafeRedirects(url, fetchOptions);
 
         // 304 Not Modified is a valid outcome of a conditional GET (caller
         // sent If-None-Match/If-Modified-Since), not an error — the cache
@@ -721,7 +720,7 @@ export class WordPressClient implements IWordPressClient {
           continue;
         }
 
-        const result = await this.parseResponse<T>(response, endpoint, timer);
+        const result = await this.parseResponse<T>(response, method, endpoint, timer);
         clearTimeout(timeoutId);
         return result;
       } catch (_error) {
@@ -754,9 +753,48 @@ export class WordPressClient implements IWordPressClient {
     if (lastError instanceof WordPressAPIError) {
       throw lastError;
     }
+    // fetch reports every network failure as "fetch failed" and keeps the useful code (e.g. ECONNREFUSED) in `cause`.
+    const causeCode = (lastError.cause as { code?: string } | undefined)?.code;
     throw new WordPressAPIError(
-      `Request failed after ${attemptsMade} attempt${attemptsMade === 1 ? "" : "s"}: ${lastError.message}`,
+      `Request failed after ${attemptsMade} attempt${attemptsMade === 1 ? "" : "s"}: ${lastError.message}${causeCode ? ` (${causeCode})` : ""}`,
     );
+  }
+
+  /**
+   * fetch() that handles redirects itself when the options say `redirect: "manual"`: a write without a
+   * credential in a custom header follows same-origin redirects that keep its method and body, and
+   * anything else throws REDIRECT_BLOCKED.
+   */
+  private async fetchWithSafeRedirects(
+    url: string,
+    fetchOptions: RequestInit & { headers: Record<string, string> },
+  ): Promise<Response> {
+    let response = await fetch(url, fetchOptions);
+    if (fetchOptions.redirect !== "manual") return response;
+
+    const followable = fetchOptions.method === "POST" ? [307, 308] : [301, 302, 307, 308];
+    const mayFollow = fetchOptions.method !== "GET" && !hasRedirectUnsafeHeader(fetchOptions.headers);
+
+    for (let hop = 0; response.status >= 300 && response.status < 400 && response.status !== 304; hop++) {
+      const location = response.headers.get("location");
+      const base = response.url || url;
+      const target = location && URL.canParse(location, base) ? new URL(location, base) : undefined;
+      const sameOrigin = target?.origin === new URL(url).origin;
+      await response.body?.cancel().catch(() => {});
+
+      if (!target || !sameOrigin || !mayFollow || !followable.includes(response.status) || hop >= 5) {
+        throw new WordPressAPIError(
+          `The site redirected to ${location ?? "another address"}. ` +
+            (target && !sameOrigin
+              ? "Run npm run connect again with that final address as the Site URL."
+              : `This ${fetchOptions.method} request was not sent there. Check the site's redirect rules for its REST API.`),
+          response.status,
+          "REDIRECT_BLOCKED",
+        );
+      }
+      response = await fetch(target.href, fetchOptions);
+    }
+    return response;
   }
 
   private attachRequestBody(
@@ -791,6 +829,8 @@ export class WordPressClient implements IWordPressClient {
   }
 
   private normalizeRequestError(error: unknown, timeout: number): Error {
+    // Already classified. Its message can quote page text, which must not be read as a network error.
+    if (error instanceof WordPressAPIError) return error;
     if (error instanceof Error) {
       if (error.name === "AbortError") {
         return new Error(`Request timeout after ${timeout}ms`);
@@ -864,7 +904,8 @@ export class WordPressClient implements IWordPressClient {
       }
       errorBody = errorData.data;
     } catch {
-      errorMessage = errorText || `HTTP ${response.status}: ${response.statusText}`;
+      // Not JSON, usually a firewall or proxy page: the start identifies it, the rest is markup.
+      errorMessage = errorText.slice(0, 500) || `HTTP ${response.status}: ${response.statusText}`;
     }
 
     if (response.status === 429) {
@@ -898,9 +939,15 @@ export class WordPressClient implements IWordPressClient {
     }
 
     if (response.status === 404 && url.includes("/wp-json/wp/v2")) {
-      const fallbackResult = await this.tryIndexPhpFallback<T>(url, requestTimeout, fetchOptions, timer);
-      if (fallbackResult !== undefined) {
-        return fallbackResult;
+      try {
+        const fallbackResult = await this.tryIndexPhpFallback<T>(url, requestTimeout, fetchOptions, timer);
+        if (fallbackResult !== undefined) {
+          return fallbackResult;
+        }
+      } catch (fallbackError) {
+        // A refused redirect changed nothing, so a 404 that WordPress itself sent is the better answer.
+        const refused = fallbackError instanceof WordPressAPIError && fallbackError.code === "REDIRECT_BLOCKED";
+        if (!refused || errorCode === undefined) throw fallbackError;
       }
     }
 
@@ -915,6 +962,7 @@ export class WordPressClient implements IWordPressClient {
   ): Promise<RawResponse<T> | undefined> {
     log.debug(`404 on pretty permalinks, trying index.php approach`);
 
+    let fallbackTimeoutId: ReturnType<typeof setTimeout> | undefined;
     try {
       const urlObj = new URL(url);
       const endpointPath = urlObj.pathname.replace("/wp-json/wp/v2", "");
@@ -926,7 +974,7 @@ export class WordPressClient implements IWordPressClient {
       }
 
       const fallbackController = new AbortController();
-      const fallbackTimeoutId = setTimeout(() => {
+      fallbackTimeoutId = setTimeout(() => {
         fallbackController.abort();
       }, requestTimeout);
 
@@ -934,8 +982,7 @@ export class WordPressClient implements IWordPressClient {
         ...fetchOptions,
         signal: fallbackController.signal,
       };
-      const fallbackResponse = await fetch(fallbackUrl, fallbackOptions);
-      clearTimeout(fallbackTimeoutId);
+      const fallbackResponse = await this.fetchWithSafeRedirects(fallbackUrl, fallbackOptions);
 
       if (!fallbackResponse.ok) {
         // Cancel body stream to return the connection to the pool without buffering
@@ -953,15 +1000,44 @@ export class WordPressClient implements IWordPressClient {
         return { data: null as T, ...meta };
       }
 
-      const result = JSON.parse(responseText);
+      let result: unknown;
+      try {
+        result = JSON.parse(responseText);
+      } catch (parseError) {
+        if (fetchOptions.method === "GET") throw parseError;
+        throw this.unreadableWriteError(fetchOptions.method, url, fallbackResponse.status, responseText);
+      }
       this._stats.successfulRequests++;
       const duration = timer.end();
       this.updateAverageResponseTime(duration);
       return { data: result as T, ...meta };
     } catch (fallbackError) {
       log.debug(`Fallback request failed: ${(fallbackError as Error).message}`);
+      // A write may have been saved before its answer was lost, so it must not end as the original 404.
+      if (fetchOptions.method !== "GET" || fallbackError instanceof WordPressAPIError) throw fallbackError;
       return undefined;
+    } finally {
+      clearTimeout(fallbackTimeoutId);
     }
+  }
+
+  /** Error for a write that got a success status but no JSON, e.g. a maintenance page or a PHP warning before the JSON. */
+  private unreadableWriteError(
+    method: string | undefined,
+    endpoint: string,
+    status: number,
+    responseText: string,
+  ): WordPressAPIError {
+    // The answer to creating an application password contains the new password.
+    const excerpt = endpoint.includes("application-passwords")
+      ? ""
+      : ` The answer starts with: ${responseText.slice(0, 500)}`;
+    return new WordPressAPIError(
+      `The site answered this ${method} with HTTP ${status} but not with JSON, so the change may or may not ` +
+        `have been saved. Check the site before trying again.${excerpt}`,
+      status,
+      INVALID_JSON_RESPONSE,
+    );
   }
 
   // Note: Returns data: null cast as T for empty responses. Callers should
@@ -969,6 +1045,7 @@ export class WordPressClient implements IWordPressClient {
   // bodies (e.g. DELETE).
   private async parseResponse<T>(
     response: Response,
+    method: HTTPMethod,
     endpoint: string,
     timer: ReturnType<typeof startTimer>,
   ): Promise<RawResponse<T>> {
@@ -988,8 +1065,12 @@ export class WordPressClient implements IWordPressClient {
       this.updateAverageResponseTime(duration);
       return { data: result as T, ...meta };
     } catch (parseError) {
+      // A maintenance or bot-check page can answer a write with status 200. Its text is not the saved item.
+      if (method !== "GET") {
+        throw this.unreadableWriteError(method, endpoint, response.status, responseText);
+      }
       if (endpoint.includes("users/me") || endpoint.includes("jwt-auth")) {
-        throw new WordPressAPIError(`Invalid JSON response: ${(parseError as Error).message}`);
+        throw new WordPressAPIError(`Invalid JSON response: ${(parseError as Error).message}`, response.status);
       }
       this._stats.successfulRequests++;
       const duration = timer.end();

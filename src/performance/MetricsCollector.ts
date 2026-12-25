@@ -43,6 +43,15 @@ export interface ToolExecutionContext {
  * Metrics Collector - Central hub for all performance data
  */
 /**
+ * A client's request statistics: from getStats() if it has one, else from the `stats` getter that
+ * WordPressClient exposes.
+ */
+function readClientStats(client: unknown): ClientStats | undefined {
+  const source = client as { getStats?: () => ClientStats; stats?: ClientStats } | null | undefined;
+  return typeof source?.getStats === "function" ? source.getStats() : source?.stats;
+}
+
+/**
  * True for an expected 4xx caller mistake (not found, forbidden, invalid input).
  * 401 (credentials rejected — every authenticated tool is unusable), 408 (timeout) and 429 (rate limited)
  * are operational problems and still count as failures.
@@ -64,6 +73,8 @@ export class MetricsCollector {
   private activeRequests: Map<string, RequestMetadata> = new Map();
   private activeTools: Map<string, ToolExecutionContext> = new Map();
   private clientInstances: Map<string, unknown> = new Map();
+  /** Expected 4xx responses per site, which the client's own `failedRequests` includes. */
+  private clientErrorCounts: Map<string, number> = new Map();
   private cacheManagers: Map<string, unknown> = new Map();
   private logger = LoggerFactory.performance();
   private realTimeInterval?: NodeJS.Timeout | undefined;
@@ -225,27 +236,26 @@ export class MetricsCollector {
       errors: 0,
     };
 
-    const responseTimes: number[] = [];
+    let totalResponseTime = 0;
 
     for (const [_siteId, client] of this.clientInstances) {
-      const clientObj = client as { getStats?: () => ClientStats };
-      if (clientObj && typeof clientObj.getStats === "function") {
-        const stats = clientObj.getStats();
+      const stats = readClientStats(client);
+      if (stats) {
         aggregated.totalRequests += stats.totalRequests || 0;
         aggregated.successfulRequests += stats.successfulRequests || 0;
         aggregated.failedRequests += stats.failedRequests || 0;
         aggregated.rateLimitHits += stats.rateLimitHits || 0;
         aggregated.authFailures += stats.authFailures || 0;
+        aggregated.errors += stats.errors || 0;
 
-        if (stats.averageResponseTime) {
-          responseTimes.push(stats.averageResponseTime);
-        }
+        // The client averages over its successful requests only.
+        totalResponseTime += (stats.averageResponseTime || 0) * (stats.successfulRequests || 0);
       }
     }
 
     // Calculate overall average response time
-    if (responseTimes.length > 0) {
-      aggregated.averageResponseTime = responseTimes.reduce((sum, time) => sum + time, 0) / responseTimes.length;
+    if (aggregated.successfulRequests > 0) {
+      aggregated.averageResponseTime = totalResponseTime / aggregated.successfulRequests;
     }
 
     return aggregated;
@@ -268,10 +278,9 @@ export class MetricsCollector {
       result.isActive = true;
     }
 
-    const client = this.clientInstances.get(siteId);
-    const clientObj = client as { getStats?: () => ClientStats } | undefined;
-    if (clientObj && typeof clientObj.getStats === "function") {
-      result.client = clientObj.getStats();
+    const clientStats = readClientStats(this.clientInstances.get(siteId));
+    if (clientStats) {
+      result.client = clientStats;
       result.isActive = true;
     }
 
@@ -314,7 +323,8 @@ export class MetricsCollector {
 
       const responseTime = metrics.client?.averageResponseTime || 0;
       const cacheHitRate = metrics.cache?.hitRate || 0;
-      const errorRate = metrics.client ? metrics.client.failedRequests / Math.max(metrics.client.totalRequests, 1) : 0;
+      const failures = (metrics.client?.failedRequests || 0) - (this.clientErrorCounts.get(siteId) || 0);
+      const errorRate = Math.max(failures, 0) / Math.max(metrics.client?.totalRequests || 0, 1);
       const requestCount = metrics.client?.totalRequests || 0;
 
       // Calculate performance score (lower is better for response time and error rate)
@@ -524,7 +534,7 @@ export class MetricsCollector {
         const responseTime = Date.now() - startTime;
 
         // Check if response came from cache
-        const _fromCache = result.cached || false;
+        const _fromCache = result?.cached || false;
 
         this.monitor.recordRequest(responseTime, true);
         this.activeRequests.delete(requestId);
@@ -535,6 +545,7 @@ export class MetricsCollector {
         if (isClientErrorStatus((_error as { statusCode?: unknown } | null)?.statusCode)) {
           // Expected 4xx (not found, forbidden, invalid input): keep out of the server error rate.
           this.monitor.recordRequest(responseTime, false, undefined, { clientError: true });
+          this.clientErrorCounts.set(siteId, (this.clientErrorCounts.get(siteId) || 0) + 1);
         } else {
           this.monitor.recordRequest(responseTime, false);
         }

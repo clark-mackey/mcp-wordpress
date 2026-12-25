@@ -8,7 +8,7 @@ import { CacheManager, type CacheStats } from "@/cache/CacheManager.js";
 import { HttpCacheWrapper } from "@/cache/HttpCacheWrapper.js";
 import { CacheInvalidation } from "@/cache/CacheInvalidation.js";
 import { SecurityConfig } from "@/security/SecurityConfig.js";
-import type { WordPressClientConfig, HTTPMethod, RequestOptions } from "@/types/client.js";
+import type { WordPressClientConfig, HTTPMethod, RawResponse, RequestOptions } from "@/types/client.js";
 import type {
   WordPressPost,
   WordPressUser,
@@ -19,6 +19,8 @@ import type {
   CreatePostRequest,
   UpdatePostRequest,
 } from "@/types/wordpress.js";
+
+const CURRENT_USER_URL = /\/wp\/v2\/users\/me\/?(?:\?|$)/;
 
 /**
  * WordPress client with intelligent caching
@@ -58,15 +60,15 @@ export class CachedWordPressClient extends WordPressClient {
     const upperMethod = method.toUpperCase();
 
     // Only cache GET requests
-    if (upperMethod !== "GET" || !SecurityConfig.cache.enabled) {
-      const response = await super.request<T>(method, endpoint, data, options);
-
-      // Trigger cache invalidation for write operations
-      if (["POST", "PUT", "PATCH", "DELETE"].includes(upperMethod)) {
-        await this.handleCacheInvalidation(method, endpoint, data);
+    if (upperMethod !== "GET") {
+      try {
+        return await super.request<T>(method, endpoint, data, options);
+      } finally {
+        // Also after an error: WordPress may have saved a write whose response timed out
+        if (["POST", "PUT", "PATCH", "DELETE"].includes(upperMethod)) {
+          await this.handleCacheInvalidation(method, endpoint, data);
+        }
       }
-
-      return response;
     }
 
     // Normalize endpoint/query params so both the HTTP request and cache key stay in sync
@@ -76,9 +78,17 @@ export class CachedWordPressClient extends WordPressClient {
     const baseOptions: RequestOptions = { ...options };
     delete baseOptions.params;
 
+    const url = this.buildRequestUrl(normalizedEndpoint);
+
+    // Never cache the current user: callers use it to check that the login still works. Nor a read for
+    // editing: the caller writes the body back, so an old copy would undo edits made elsewhere since.
+    if (!SecurityConfig.cache.enabled || CURRENT_USER_URL.test(url) || normalizedParams.context === "edit") {
+      return await super.request<T>(method, normalizedEndpoint, data, baseOptions);
+    }
+
     const cacheRequestOptions = {
       method,
-      url: this.buildRequestUrl(normalizedEndpoint),
+      url,
       headers: { ...(baseOptions.headers || {}) },
       params: normalizedParams,
       data,
@@ -105,6 +115,23 @@ export class CachedWordPressClient extends WordPressClient {
     );
 
     return response.data;
+  }
+
+  /**
+   * Never answers from the cache, but a write still has to clear it
+   */
+  async requestWithMetadata<T = unknown>(
+    method: HTTPMethod,
+    endpoint: string,
+    data: unknown = null,
+    options: RequestOptions = {},
+  ): Promise<RawResponse<T>> {
+    try {
+      return await super.requestWithMetadata<T>(method, endpoint, data, options);
+    } finally {
+      // Does nothing for a GET
+      await this.handleCacheInvalidation(method, endpoint, data);
+    }
   }
 
   /**
@@ -164,7 +191,7 @@ export class CachedWordPressClient extends WordPressClient {
   }
 
   /**
-   * Get current user with session caching
+   * Get current user, never from the cache (see request())
    * Uses context=edit to ensure roles and capabilities are included
    */
   async getCurrentUser(): Promise<WordPressUser> {
@@ -203,8 +230,11 @@ export class CachedWordPressClient extends WordPressClient {
    */
 
   private extractEndpoint(url: string): string {
-    // Simple approach - use the endpoint part
-    return url.replace(/^.*\/wp-json\/wp\/v2\//, "").split("?")[0];
+    // Path under /wp/v2/, for full URLs and relative endpoints alike
+    return url
+      .split("?")[0]
+      .replace(/^.*\/wp-json\/wp\/v2\//, "")
+      .replace(/^\/+/, "");
   }
 
   /**
@@ -261,8 +291,13 @@ export class CachedWordPressClient extends WordPressClient {
     if (params) {
       for (const [key, value] of Object.entries(params)) {
         if (value === undefined || value === null) continue;
-        const values = Array.isArray(value) ? value : [value];
-        collectedParams[key] = values.map((item) => String(item));
+        if (Array.isArray(value)) {
+          // One comma-separated value: PHP keeps only the last of several repeated keys, unless they end in []
+          const items = value.map((item) => String(item));
+          collectedParams[key] = key.endsWith("[]") || items.length === 0 ? items : [items.join(",")];
+        } else {
+          collectedParams[key] = [String(value)];
+        }
       }
     }
 
@@ -304,14 +339,16 @@ export class CachedWordPressClient extends WordPressClient {
    * Handle cache invalidation for write operations
    */
   private async handleCacheInvalidation(method: string, endpoint: string, data: unknown): Promise<void> {
-    const resource = this.extractResourceFromEndpoint(endpoint);
-    const id = this.extractIdFromEndpoint(endpoint);
+    const path = this.extractEndpoint(endpoint);
+    const resource = this.extractResourceFromEndpoint(path);
+    const id = this.extractIdFromEndpoint(path);
 
     let operationType: "create" | "update" | "delete";
 
     switch (method.toUpperCase()) {
       case "POST":
-        operationType = "create";
+        // WordPress updates settings with a POST; there is nothing to create.
+        operationType = resource === "settings" ? "update" : "create";
         break;
       case "PUT":
       case "PATCH":
@@ -422,7 +459,6 @@ export class CachedWordPressClient extends WordPressClient {
       Promise.race([op().catch(() => null), new Promise<null>((resolve) => setTimeout(() => resolve(null), ms))]);
 
     const warmupOperations = [
-      withTimeout(() => this.getCurrentUser(), 10000),
       withTimeout(() => this.getCategories(), 10000),
       withTimeout(() => this.getTags(), 10000),
       withTimeout(() => this.getSiteSettings(), 10000),

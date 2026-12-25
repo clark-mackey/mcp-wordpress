@@ -14,13 +14,16 @@ Owns `src/cache/`. Consumed by `src/client/AGENTS.md` (`CachedWordPressClient`).
   `CacheManager.ts:62-75`), hit/miss stats, `CachePresets` TTL tiers (STATIC/SEMI_STATIC/DYNAMIC/SESSION/REALTIME).
   Cache keys are always `siteId:endpoint[:paramHash]`, enabling per-site invalidation via prefix match (`clearSite`).
 - `HttpCacheWrapper.ts` — HTTP-semantics layer on top of `CacheManager` (constructor injection): ETag/Last-Modified
-  conditional revalidation, Cache-Control generation; only caches GET requests.
+  conditional revalidation, Cache-Control generation; only caches GET requests, and never string data (a non-JSON page
+  served with status 200).
 - `CacheInvalidation.ts` — event-based invalidation (create/update/delete) with a rule registry and queue; depends on
   `HttpCacheWrapper`, not `CacheManager` directly. Also exports `WordPressCachePatterns` and `CacheWarmer`.
   **`trigger()`/`invalidateResource()` resolve only once the queued event has actually been processed** (no
   `setImmediate`/deferred-tick hop) — this is a read-after-write guarantee `CachedWordPressClient`'s mutating methods
   depend on: an immediate read after an awaited write must see fresh data. Don't reintroduce deferred processing without
-  adding a separately-named method for it; no current caller wants fire-and-forget invalidation.
+  adding a separately-named method for it; no current caller wants fire-and-forget invalidation. The event type follows
+  the HTTP method, and WordPress takes some updates as POST ("create"), so a resource updated that way (`settings`)
+  needs a `"*"` trigger.
 - `SEOCacheManager.ts` — `CacheManager` subclass with SEO-specific TTL tiers pulled from `Config`. **SEO TTLs are
   seconds** (`SEO_CACHE_*_TTL`, `DEFAULT_TTL`, `ttlFor()`, every SEO caller) while `CacheManager` counts milliseconds;
   its `set()` override converts, so never pass milliseconds to it. One instance serves every site, so SEO keys come from
