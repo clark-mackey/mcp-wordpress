@@ -257,8 +257,8 @@ export function sanitizeHtml(html: string): string {
     }
   }
 
-  // Final cleanup: normalize whitespace
-  return result.replace(/\s+/g, " ").trim();
+  // Final cleanup: normalize whitespace, keeping line breaks (WordPress turns them into paragraphs)
+  return result.replace(/[^\S\r\n]+/g, " ").trim();
 }
 
 /**
@@ -386,6 +386,9 @@ function isValidUrl(url: string, safeProtocols: Set<string>): boolean {
   // Remove whitespace
   url = url.trim();
   if (!url) return false;
+
+  // Browsers drop line breaks inside a URL and control characters around it, which can rebuild a blocked protocol
+  if (/\p{Cc}/u.test(url)) return false;
 
   // Allow relative URLs
   if (url.startsWith("/") || url.startsWith("./") || url.startsWith("../")) {

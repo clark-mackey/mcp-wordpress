@@ -378,14 +378,18 @@ export async function handleCreateRedirect(client: WordPressClient, params: Para
   return withErrors(`Failed to create the redirect from ${url}`, async () => {
     const group = await resolveGroup(client, params.group_id);
     const wanted: Wanted = { url, target, code, group_id: Number(group.id), title, regex };
-    const warning = await checkConflicts(client, wanted);
+    // Read before the conflict check, so a redirect added after that check always counts as new below.
     const newestBefore = Number((await listRedirects(client, {}, 0, 5)).items[0]?.id ?? 0);
+    let warning = await checkConflicts(client, wanted);
 
     const response = asPage<Redirect>(await client.post<unknown>(redirectionUrl(client, "redirect"), payload(wanted)));
-    const created = response.items.filter((item) => Number(item.id) > newestBefore);
+    const newer = response.items.filter((item) => Number(item.id) > newestBefore);
+    // Another redirect can be added in between; only one stored as requested is taken for ours. A lone new
+    // redirect is not filtered, so one stored altered is still reported by ID below.
+    const created = newer.length > 1 ? newer.filter((item) => mismatches(item, wanted).length === 0) : newer;
     if (created.length !== 1) {
       throw new Error(
-        `Redirection answered without ${created.length === 0 ? "a new redirect" : "a single new redirect"}. ` +
+        `Redirection answered without ${newer.length === 0 ? "a new redirect" : "a single new redirect"}. ` +
           "Check the redirects list before retrying, so the redirect is not added twice.",
       );
     }
@@ -397,6 +401,17 @@ export async function handleCreateRedirect(client: WordPressClient, params: Para
         `Redirect ${stored.id} was created but not stored as requested:\n${problems.join("\n")}\n` +
           "Correct it with wp_redirection_update_redirect or disable it with wp_redirection_set_enabled.",
       );
+    }
+    if (newer.length > 1) {
+      try {
+        warning = await checkConflicts(client, wanted, Number(stored.id));
+      } catch (error) {
+        throw new Error(
+          `Redirect ${stored.id} was created, but the conflict check repeated after saving failed: ` +
+            `${error instanceof Error ? error.message : String(error)} ` +
+            "Review the redirects list before retrying; wp_redirection_set_enabled can disable one.",
+        );
+      }
     }
     return [
       `✅ Redirect ${stored.id} created and verified: ${summary(stored)}`,

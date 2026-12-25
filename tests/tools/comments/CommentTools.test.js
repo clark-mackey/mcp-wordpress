@@ -292,6 +292,15 @@ describe("CommentTools", () => {
       expect(result).toContain("Comment created successfully with ID: 100");
     });
 
+    it("should keep the paragraph breaks of a new comment", async () => {
+      await commentTools.handleCreateComment(mockClient, { post: 5, content: "First paragraph.\n\nSecond paragraph." });
+
+      expect(mockClient.createComment).toHaveBeenCalledWith({
+        post: 5,
+        content: "First paragraph.\n\nSecond paragraph.",
+      });
+    });
+
     it("should handle creation errors", async () => {
       mockClient.createComment.mockRejectedValue(new Error("Post not found"));
 
@@ -335,6 +344,15 @@ describe("CommentTools", () => {
         content: {
           rendered: "Updated comment content",
         },
+      });
+    });
+
+    it("should keep the paragraph breaks of updated content", async () => {
+      await commentTools.handleUpdateComment(mockClient, { id: 1, content: "First paragraph.\n\nSecond paragraph." });
+
+      expect(mockClient.updateComment).toHaveBeenCalledWith({
+        id: 1,
+        content: "First paragraph.\n\nSecond paragraph.",
       });
     });
 
