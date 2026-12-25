@@ -120,8 +120,9 @@ pulls in users); output is compact JSON cut at `max_chars`.
 **Pagination contract**: list tools accept `page` and `per_page` (max 100) in their `inputSchema` — a property missing
 from the schema is rejected by the argument validator, so it never reaches the handler. Handlers forward them to
 WordPress, which defaults to 10 per page, and end a full page with a next-page note (`pageHint()` in `params.ts`;
-`postsPaginationNote()` for posts, including the >50-post streaming path). The note is the only signal that more results
-exist because the X-WP-Total header is not exposed to tools; never label a page's size as a site total.
+`postsPaginationNote()` for posts), including the >50-post and >30-user streaming paths. `wp_search_site` has no paging
+inputs, so its note asks for a narrower search instead. The note is the only signal that more results exist because the
+X-WP-Total header is not exposed to tools; never label a page's size as a site total.
 
 **Schema and descriptions are the contract**: where a tool checks required parameters in code (the SEO tools'
 `validateRequired()`), the list must not be stricter than its `inputSchema.required`, and a default named in a property

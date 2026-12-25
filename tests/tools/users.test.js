@@ -124,7 +124,7 @@ describe("UserTools", () => {
 
       expect(mockClient.getUsers).toHaveBeenCalledWith({});
       expect(typeof result).toBe("string");
-      expect(result).toContain("👥 **Users Summary**: 2 total users");
+      expect(result).toContain("👥 **Users Summary**: 2 on this page");
       expect(result).toContain("John Doe");
       expect(result).toContain("Jane Smith");
       expect(result).toContain("administrator: 1, editor: 1, author: 1");
@@ -800,7 +800,7 @@ describe("UserTools", () => {
 
       const result = await userTools.handleListUsers(mockClient, {});
 
-      expect(result).toMatch(/👥 \*\*Users Summary\*\*: \d+ total users/);
+      expect(result).toMatch(/👥 \*\*Users Summary\*\*: \d+ on this page/);
       expect(result).toContain("**ID 1**:");
       expect(result).toContain("Format Test");
       expect(result).toContain("📧 Email:");
