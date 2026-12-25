@@ -42,6 +42,17 @@ describe("ConnectionTester", () => {
     vi.resetModules();
   });
 
+  it("logs a false ping as a failed connection", async () => {
+    const info = vi.spyOn(ConnectionTester.logger, "info");
+    const warn = vi.spyOn(ConnectionTester.logger, "warn");
+    mockClient1.ping.mockResolvedValue(false);
+    await ConnectionTester.testClientConnections(new Map([["site1", mockClient1]]));
+    expect(warn).toHaveBeenCalledWith("Connection failed", expect.objectContaining({ siteId: "site1" }));
+    expect(info).not.toHaveBeenCalledWith("Connection successful", expect.anything());
+    info.mockRestore();
+    warn.mockRestore();
+  });
+
   it("treats a false ping as unhealthy", async () => {
     mockClient1.ping.mockResolvedValue(false);
     expect(await ConnectionTester.healthCheck(mockClient1)).toBe(false);

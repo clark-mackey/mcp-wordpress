@@ -199,7 +199,7 @@ export function processHistoricalDataForChart(
   for (const metric of metricsToProcess) {
     result[metric] = data.map((point, index) => ({
       timestamp: point.timestamp,
-      value: extractMetricValue(point, metric),
+      value: metric === "cacheHitRate" && !hasCacheActivity(point.cache) ? null : extractMetricValue(point, metric),
       index,
     }));
   }
