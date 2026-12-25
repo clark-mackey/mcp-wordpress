@@ -12,7 +12,7 @@ import {
   formatModified,
   wantsContentView,
 } from "./format.js";
-import { parseId, parseIdAndForce, toolParams } from "./params.js";
+import { pageHint, parseId, parseIdAndForce, toolParams } from "./params.js";
 import { countedText } from "@/server/toolResult.js";
 
 /**
@@ -217,7 +217,8 @@ export class PageTools {
             (p) =>
               `- ID ${p.id}: **${displayTitle(p.title.rendered)}** (${p.status})\n  Link: ${p.link}\n  Last modified: ${formatModified(p)}`,
           )
-          .join("\n");
+          .join("\n") +
+        pageHint(pages.length, params);
       return countedText(content, pages.length);
     } catch (_error) {
       preserveToolError("Failed to list pages", _error);

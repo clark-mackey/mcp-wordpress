@@ -582,6 +582,40 @@ describe("PostTools", () => {
       expect(result).toContain("moved to trash successfully");
     });
 
+    it("reports success when WordPress answers a trash request with the trashed post", async () => {
+      // Without force, WordPress returns the post itself: no `deleted` key.
+      mockClient.deletePost.mockResolvedValue({ id: 7, title: { rendered: "Trashed Post" }, status: "trash" });
+
+      const result = await postTools.handleDeletePost(mockClient, { id: 7 });
+
+      expect(result).toContain("moved to trash successfully");
+      expect(result).toContain("**Title**: Trashed Post");
+      expect(result).toContain("**ID**: 7");
+      expect(result).not.toContain("Failed to delete");
+    });
+
+    it.each([
+      ["moved to trash", { id: 7 }],
+      ["permanently deleted", { id: 7, force: true }],
+    ])("reports the post as %s when WordPress answers with an empty body", async (action, params) => {
+      mockClient.deletePost.mockResolvedValue(null);
+
+      const result = await postTools.handleDeletePost(mockClient, params);
+
+      expect(result).toContain(`Post ${action} successfully`);
+    });
+
+    it.each([
+      ["a non-forced response that is not in the trash", { id: 7 }, "publish"],
+      ["a forced delete that only reached the trash", { id: 7, force: true }, "trash"],
+    ])("still reports failure for %s", async (_label, params, status) => {
+      mockClient.deletePost.mockResolvedValue({ id: 7, title: { rendered: "Kept Post" }, status });
+
+      const result = await postTools.handleDeletePost(mockClient, params);
+
+      expect(result).toContain("Failed to delete post with ID 7");
+    });
+
     it("should permanently delete with force=true", async () => {
       mockClient.deletePost.mockResolvedValue({
         deleted: true,

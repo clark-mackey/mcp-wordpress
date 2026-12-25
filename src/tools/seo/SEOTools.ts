@@ -19,7 +19,7 @@
 import { WordPressClient } from "@/client/api.js";
 import { SEOWordPressClient } from "@/client/SEOWordPressClient.js";
 import { LoggerFactory } from "@/utils/logger.js";
-import { validateRequired, handleToolError } from "@/utils/error.js";
+import { validateRequired, handleToolError, preserveToolError } from "@/utils/error.js";
 import { ContentAnalyzer } from "./analyzers/ContentAnalyzer.js";
 import { MetaGenerator } from "./generators/MetaGenerator.js";
 import { SchemaGenerator } from "./generators/SchemaGenerator.js";
@@ -55,6 +55,7 @@ import type {
   KeywordResearchResult,
   KeywordSuggestion,
 } from "@/types/seo.js";
+import { WordPressAPIError } from "@/types/client.js";
 import type { WordPressPost } from "@/types/wordpress.js";
 
 /**
@@ -223,18 +224,20 @@ export class SEOTools {
       try {
         validateRequired(params, ["postId", "schemaType"]);
 
-        // The post is fetched first: its last modification is part of the cache key.
+        // The post and the site data are fetched first: the post's last modification and the site data are part of
+        // the cache key.
         const post = await client.getPost(params.postId as number);
         if (!post) {
           throw new Error(`Post ${params.postId as number} not found`);
         }
-        const cacheKey = seoResultKey("schema", params, post);
+        const siteConfig = await this.getSiteConfig(client);
+        const cacheKey = seoResultKey("schema", { ...params, siteConfig }, post);
         const cached = await this.getCachedResult(cacheKey);
         if (cached) {
           return cached as SchemaMarkup;
         }
 
-        const schema = await this.createSchema(post as WordPressPost, params);
+        const schema = await this.createSchema(post as WordPressPost, params, siteConfig);
 
         await this.cacheResult(cacheKey, schema, "schema");
 
@@ -377,8 +380,8 @@ export class SEOTools {
         await this.cacheResult(cacheKey, result, "serp");
         return result;
       } catch (_error) {
-        handleToolError(_error, "track SERP positions", { site: params.site });
-        throw _error;
+        // Not handleToolError(): it would explain a Search Console 403 or 429 as a WordPress problem.
+        preserveToolError("Failed to track SERP positions", _error);
       }
     });
   }
@@ -401,8 +404,7 @@ export class SEOTools {
         await this.cacheResult(cacheKey, result, "keywords");
         return result;
       } catch (_error) {
-        handleToolError(_error, "keyword research", { site: params.site });
-        throw _error;
+        preserveToolError("Failed to research keywords", _error);
       }
     });
   }
@@ -533,24 +535,41 @@ export class SEOTools {
     return await bulkOps.bulkUpdateMetadata(params, progressCallback);
   }
 
-  private async createSchema(post: WordPressPost, params: SEOToolParams): Promise<SchemaMarkup> {
+  private async getSiteConfig(client: WordPressClient): Promise<{ name: string; url: string; description?: string }> {
+    const siteUrl = client.getSiteUrl();
+    // Only administrators may read the settings; for others the host name stands in for the site title.
+    const settings = await client.getSiteSettings().catch((error: unknown) => {
+      if (error instanceof WordPressAPIError && (error.statusCode === 401 || error.statusCode === 403)) {
+        return undefined;
+      }
+      throw error;
+    });
+    return {
+      name: settings?.title || new URL(siteUrl).hostname,
+      url: siteUrl,
+      ...(settings?.description && { description: settings.description }),
+    };
+  }
+
+  private async createSchema(
+    post: WordPressPost,
+    params: SEOToolParams,
+    siteConfig: { name: string; url: string; description?: string },
+  ): Promise<SchemaMarkup> {
     // Generate schema markup
     const options = {
       includeAuthor: true,
       includeOrganization: true,
       includeBreadcrumbs: params.schemaType === "BreadcrumbList",
       includeImages: true,
-      siteConfig: {
-        name: "WordPress Site", // This could be configurable
-        url: "https://example.com", // This could come from site settings
-        description: "WordPress site with SEO optimization",
-      },
+      siteConfig,
       customProperties: {
         ...(params.focusKeywords && { keywords: params.focusKeywords }),
       },
     };
 
-    return await this.schemaGenerator.generateSchema(post, params, options);
+    const schema = await this.schemaGenerator.generateSchema(post, params, options);
+    return { ...schema, ...(params.customData as Partial<SchemaMarkup> | undefined) };
   }
 
   private async performSchemaValidation(params: SEOToolParams): Promise<unknown> {
@@ -656,21 +675,18 @@ export class SEOTools {
   }
 
   /**
-   * Get live SEO data for multiple posts
+   * Get live SEO data for one post or page
    */
-  async getLiveSEOData(client: WordPressClient, params: SEOToolParams & { maxPosts?: number }): Promise<unknown> {
+  async getLiveSEOData(client: WordPressClient, params: SEOToolParams): Promise<unknown> {
     const siteLogger = LoggerFactory.tool("wp_seo_get_live_data", params.site);
 
     return await siteLogger.time("Get live SEO data", async () => {
       try {
+        validateRequired(params, ["postId"]);
         const seoClient = new SEOWordPressClient(client.config);
         await seoClient.initializeSEO();
 
-        // Get all posts with SEO data
-        const postsWithSEO = await seoClient.getAllPostsWithSEO({
-          maxPosts: params.maxPosts || 20,
-          includePages: true,
-        });
+        const postsWithSEO = [await seoClient.getItemWithSEO(params.postId as number)];
 
         // Analyze the SEO data
         const analysis = this.analyzeLiveSEOData(postsWithSEO);
@@ -707,7 +723,7 @@ export class SEOTools {
       } catch (_error) {
         handleToolError(_error, "get live SEO data", {
           site: params.site,
-          maxPosts: params.maxPosts,
+          postId: params.postId,
         });
         throw _error;
       }

@@ -21,13 +21,20 @@ don't add per-tool Zod schemas.
 WordPress terms have no trash, so the client's default `force=false` is always rejected; there is deliberately no
 `force` input. Keep the tool descriptions saying "Permanently deletes".
 
+**Post trash and dates**: a delete without `force` is answered with the trashed post (`status: "trash"`, no `deleted`
+key), which is success. A post `date` without a UTC offset is the site's local time and is sent to WordPress as written
+(missing time or seconds filled in), never converted through this machine's timezone; one with an offset is sent as UTC.
+Any other date without an offset (`2026-01-15 9:00`, `January 15, 2026`) is rejected. A delete answered with an empty
+body (`null`) is also success.
+
 **Registration contract**: each exported class (`src/tools/index.ts`) must implement
 `getTools(): { name, description, inputSchema, handler }[]`. `ToolRegistry.registerAllTools()` instantiates every class
 (some, like `CacheTools`/`PerformanceTools`, take the `wordpressClients` map in their constructor), converts each
 `inputSchema` to a strict Zod object at runtime (an undeclared argument fails the call with the accepted names, never a
-silent drop; the cached tools/list schema says `additionalProperties: false`), auto-injects a `site` parameter in
-multi-site mode, and wraps handlers in try/catch for auth-error/`EnhancedError` handling. A new tool must satisfy this
-contract to be picked up.
+silent drop; the cached tools/list schema says `additionalProperties: false`), auto-injects a `site` parameter
+(advertised as required with multiple sites and no default, but optional in the Zod schema so a call without it gets the
+list of configured sites), and wraps handlers in try/catch for auth-error/`EnhancedError` handling. A new tool must
+satisfy this contract to be picked up.
 
 **File pattern**: multiple tools per file, grouped by resource — not file-per-tool. Newer/larger categories (`posts/`,
 `seo/`, `performance/`, `seopress/`, `redirection/`) split into `*ToolDefinitions.ts` (schemas) + `*Handlers.ts`
@@ -67,22 +74,28 @@ built with `pluginRestUrl()` (`src/tools/pluginRest.ts`), because relative endpo
 Writes are verified by reading back through `client.requestWithMetadata()`, which bypasses the GET cache, and a mismatch
 is a tool error — these plugin routes report success even when they store nothing or a sanitized value. Some page caches
 (LiteSpeed Cache) store plugin REST responses to Application Password requests as anonymous, so reads send `NO_CACHE`
-headers and a response with a cache-hit header (`x-litespeed-cache`, `x-cache`, `cf-cache-status`) is an error, never
-data (`assertNotPageCached`). Absolute URLs keep their query string.
+headers, `readFresh()` (or `uncachedUrl()` when the response headers are needed) adds a unique `_nocache` query value to
+each URL, and a response with a cache-hit header (`x-litespeed-cache`, `x-cache`, `cf-cache-status`) is an error, never
+data (`assertNotPageCached`). Absolute URLs keep their query string. Only a 403 is explained as a role or plugin
+permission problem; a 401, or a 403 with code `rest_not_logged_in`, is a refused login and passes through
+`preserveToolError()`.
 
 **SEOPress** (`seopress/`): per-item tools use the `/seopress/v1/posts/{id}/*` field routes (they work on SEOPress
 releases that do not expose its meta in `/wp/v2`); robots/redirect checkboxes read back as `"yes"`/`true`, and fields
 SEOPress global settings force (`can_modify: false`) are refused before writing. `/options/{section}-settings` POST
-replaces the whole option, so `wp_seopress_update_settings` reads, deep-merges, then writes. Sections holding
-credentials (indexing, license, analytics, Pro) and the `/tools` export/import/reset routes are never called.
+replaces the whole option, so `wp_seopress_update_settings` reads, deep-merges, then writes, one update per site and
+section at a time (overlapping ones would erase each other). Sections holding credentials (indexing, license, analytics,
+Pro) and the `/tools` export/import/reset routes are never called.
 
 **Redirection** (`redirection/`): only the `/redirection/v1` redirect, bulk enable/disable, and group routes are called
 — the log, 404, settings, plugin, import, and export routes hold visitor IPs or the log feed token, and redirects are
 disabled, never deleted. Create and update rebuild the whole redirect, so update sends every field of the current one;
 only plain URL redirects (match `url`, action `url`) are written. Writes refuse a source another redirect handles
-(case-insensitive, trailing slash ignored) and loops, then read the redirect back by ID. The create route answers with a
-list page, so the new redirect is the one whose ID exceeds the newest ID read before creating.
-`wp_redirection_check_redirect` uses global `fetch` without credentials (`redirect: "manual"`), never the client.
+(case-insensitive, trailing slash ignored) and loops, then read the redirect back by ID (a title matches as sent, or
+once the stored HTML entities are decoded). The create route answers with a list page, so the new redirect is the one
+whose ID exceeds the newest ID, read before the conflict check; when several do (another redirect was added in between),
+it is the only one stored exactly as requested, and the conflict check is repeated. `wp_redirection_check_redirect` uses
+global `fetch` without credentials (`redirect: "manual"`), never the client.
 
 **Rendered fields are HTML**: WordPress returns `title.rendered`, `excerpt.rendered` and `caption.rendered`
 entity-encoded (`Q&#038;A`); excerpts and captions come wrapped in `<p>`, titles can contain inline markup. The post,
@@ -109,8 +122,9 @@ pulls in users); output is compact JSON cut at `max_chars`.
 **Pagination contract**: list tools accept `page` and `per_page` (max 100) in their `inputSchema` — a property missing
 from the schema is rejected by the argument validator, so it never reaches the handler. Handlers forward them to
 WordPress, which defaults to 10 per page, and end a full page with a next-page note (`pageHint()` in `params.ts`;
-`postsPaginationNote()` for posts, including the >50-post streaming path). The note is the only signal that more results
-exist because the X-WP-Total header is not exposed to tools; never label a page's size as a site total.
+`postsPaginationNote()` for posts), including the >50-post and >30-user streaming paths. `wp_search_site` has no paging
+inputs, so its note asks for a narrower search instead. The note is the only signal that more results exist because the
+X-WP-Total header is not exposed to tools; never label a page's size as a site total.
 
 **Hosted returned counts**: handlers for search-capable tools publish their result count with `countedText()` or
 `withReturnedCount()` from `src/server/toolResult.ts`, including zero-result branches. The helper's async side channel
@@ -121,7 +135,13 @@ must not change the handler's returned value or client-visible text; plain array
 description ("default: full") must be the one the code applies, and a documented parameter must change the result —
 remove one the code ignores rather than keep it. SEO results are cached under `seoResultKey()` keys with
 `SEOCacheManager.ttlFor()` TTLs (seconds); a post-based tool fetches the post before the cache lookup, because the
-post's last modification is part of the key (contract: `src/cache/AGENTS.md`).
+post's last modification is part of the key; the schema key also holds the site name and description (contract:
+`src/cache/AGENTS.md`).
+
+**SEO data is never made up**: `wp_seo_generate_schema` leaves out values it does not know (author, rating, event date),
+takes the site name and URL from the site (the host name only if the login may not read the settings), and merges
+`customData` last. A Search Console API error fails the call; only an answer without rows means "no position".
+`wp_seo_get_live_data` returns the one item `postId` names, post or page.
 
 **Shared imports**: `@/client/api.js` (`WordPressClient`), `@/utils/error.js`, `@/types/wordpress.js`,
 `@/utils/validation/security.js` (`sanitizeHtml`), `@/utils/htmlText.js` (`displayTitle`, `htmlToPlainText`),
@@ -133,6 +153,10 @@ client and leave the shared client/config/cache untouched.
 
 **Hosted media uploads**: when `MCP_TRANSPORT=http`, `wp_upload_media` refuses `file_path` before filesystem
 validation/access; local file uploads remain available in stdio mode.
+
+**Auth checks are live**: `wp_test_auth` and `wp_get_auth_status` read `users/me` once through
+`client.requestWithMetadata()`, which bypasses the GET cache. Don't use `ping()` or `getCurrentUser()` there: cached
+answers report a revoked login as working, and a second request can use up the 10-second limit.
 
 **Performance and cache output** (`performance/`, `cache.ts`): scope labels, hit-rate formatting, history windows and
 alert-number rounding are contracts in `src/performance/AGENTS.md` — read it before editing these files.

@@ -216,6 +216,41 @@ describe("SiteTools", () => {
     });
   });
 
+  describe("wp_delete_application_password", () => {
+    const uuid = "a1b2c3d4-e5f6-4a7b-8c9d-0e1f2a3b4c5d";
+
+    beforeEach(() => {
+      mockClient.deleteApplicationPassword = vi.fn().mockResolvedValue({ deleted: true });
+    });
+
+    // Regression: an empty uuid turned the request into DELETE users/{id}/application-passwords/,
+    // the collection route, which revokes every application password the user has.
+    it.each([
+      ["empty", ""],
+      ["blank", "   "],
+      ["missing", undefined],
+      ["a path", "../application-passwords"],
+      ["a query string", "?force=true"],
+      ["too short", uuid.slice(0, -1)],
+      ["followed by a newline", `${uuid}\n`],
+      ["not a string", [uuid]],
+    ])("refuses a uuid that is %s before any request", async (_label, value) => {
+      await expect(
+        siteTools.handleDeleteApplicationPassword(mockClient, { user_id: 1, uuid: value }),
+      ).rejects.toMatchObject({ statusCode: 400, code: "INVALID_PARAMETER" });
+
+      expect(mockClient.deleteApplicationPassword).not.toHaveBeenCalled();
+      expect(mockClient.request).not.toHaveBeenCalled();
+    });
+
+    it("revokes the password with a valid uuid", async () => {
+      const text = await siteTools.handleDeleteApplicationPassword(mockClient, { user_id: 1, uuid });
+
+      expect(mockClient.deleteApplicationPassword).toHaveBeenCalledWith(1, uuid);
+      expect(text).toContain(uuid);
+    });
+  });
+
   describe("parameter validation", () => {
     it("should have proper parameter definitions", () => {
       const tools = siteTools.getTools();

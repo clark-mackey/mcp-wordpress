@@ -1,5 +1,5 @@
 import { WordPressClient } from "./api.js";
-import { WordPressClientConfig } from "@/types/client.js";
+import type { HTTPMethod, RawResponse, RequestOptions, WordPressClientConfig } from "@/types/client.js";
 import { LoggerFactory } from "@/utils/logger.js";
 import type {
   WordPressPost,
@@ -28,6 +28,21 @@ export class MockWordPressClient extends WordPressClient {
   async authenticate(): Promise<boolean> {
     this.logger.info("Mock authentication - skipping actual connection");
     return true;
+  }
+
+  /**
+   * Answer the auth tools' live login check (an uncached users/me request) with the demo user
+   */
+  async requestWithMetadata<T = unknown>(
+    method: HTTPMethod,
+    endpoint: string,
+    data: unknown = null,
+    options: RequestOptions = {},
+  ): Promise<RawResponse<T>> {
+    if (method === "GET" && endpoint.startsWith("users/me")) {
+      return { data: (await this.getCurrentUser()) as T, status: 200, headers: {} };
+    }
+    return super.requestWithMetadata<T>(method, endpoint, data, options);
   }
 
   /**

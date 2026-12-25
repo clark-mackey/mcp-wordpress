@@ -520,6 +520,47 @@ describe("WordPressClient", () => {
       expect(earlyBreakError.message).toContain("Request failed after 1 attempt:");
     });
 
+    it("includes the network error code that fetch keeps in error.cause", async () => {
+      mockFetch.mockRejectedValue(
+        new TypeError("fetch failed", { cause: Object.assign(new Error(""), { code: "ECONNREFUSED" }) }),
+      );
+
+      const error = await client.get("posts").catch((e) => e);
+
+      expect(error.message).toBe("Request failed after 1 attempt: fetch failed (ECONNREFUSED)");
+    });
+
+    it("keeps the HTTP status when users/me answers with a page instead of JSON", async () => {
+      mockFetch.mockResolvedValue({
+        ok: true,
+        status: 200,
+        headers: new Map([["content-type", "text/html"]]),
+        arrayBuffer: vi.fn().mockResolvedValue(utf8Buf("<html>Login</html>")),
+      });
+
+      const error = await client.requestWithMetadata("GET", "users/me?context=edit").catch((e) => e);
+
+      expect(error.message).toContain("Invalid JSON response");
+      // Without a status, wp_test_auth would call a site that answered unreachable
+      expect(error.statusCode).toBe(200);
+    });
+
+    it("cuts a non-JSON error page short instead of putting all of it in the message", async () => {
+      mockFetch.mockResolvedValue({
+        ok: false,
+        status: 401,
+        statusText: "Unauthorized",
+        headers: new Map([["content-type", "text/html"]]),
+        arrayBuffer: vi.fn().mockResolvedValue(utf8Buf(`<h1>Blocked by firewall</h1>${"x".repeat(5000)}`)),
+      });
+
+      const error = await client.get("posts").catch((e) => e);
+
+      expect(error.statusCode).toBe(401);
+      expect(error.message).toContain("Blocked by firewall");
+      expect(error.message).toHaveLength(500);
+    });
+
     it("does not retry a POST after an ambiguous network failure (avoids duplicate mutation)", async () => {
       // Simulates: the server actually processed the POST, but the connection
       // reset before the client saw the response. Retrying here would risk
@@ -591,6 +632,62 @@ describe("WordPressClient", () => {
     });
   });
 
+  describe("Absolute endpoint origin guard", () => {
+    it("should send same-origin absolute URLs with auth headers", async () => {
+      await client.get("https://test.example.com/wp-json/seopress/v1/posts/1");
+
+      expect(mockFetch).toHaveBeenCalledTimes(1);
+      const [url, options] = mockFetch.mock.calls[0];
+      expect(url).toBe("https://test.example.com/wp-json/seopress/v1/posts/1");
+      expect(options.headers.Authorization).toMatch(/^Basic /);
+    });
+
+    it.each([
+      ["another host", "https://evil.example.net/wp-json/wp/v2/posts"],
+      ["a www/non-www mismatch", "https://www.test.example.com/wp-json/wp/v2/posts"],
+      ["a lookalike host suffix", "https://test.example.com.evil.net/wp-json/wp/v2/posts"],
+      ["userinfo pointing elsewhere", "https://test.example.com@evil.example.net/wp-json/wp/v2/posts"],
+      ["a different port", "https://test.example.com:8443/wp-json/wp/v2/posts"],
+      ["an uppercase scheme", "HTTPS://evil.example.net/wp-json/wp/v2/posts"],
+      ["a mixed-case scheme", "Https://evil.example.net/wp-json/wp/v2/posts"],
+      ["a scheme without slashes", "https:evil.example.net/wp-json/wp/v2/posts"],
+    ])("should reject %s without calling fetch", async (_label, endpoint) => {
+      const before = client.stats.totalRequests;
+
+      await expect(client.request("PUT", endpoint, { title: "x" })).rejects.toThrow(WordPressAPIError);
+      await expect(client.get(endpoint)).rejects.toThrow(/configured site origin https:\/\/test\.example\.com/);
+
+      expect(mockFetch).not.toHaveBeenCalled();
+      expect(client.stats.totalRequests).toBe(before);
+    });
+
+    it("should send a same-origin absolute URL with an uppercase scheme to the site, not as a relative path", async () => {
+      await client.get("HTTPS://test.example.com/wp-json/seopress/v1/posts/1");
+
+      expect(mockFetch).toHaveBeenCalledTimes(1);
+      expect(mockFetch.mock.calls[0][0]).toBe("https://test.example.com/wp-json/seopress/v1/posts/1");
+    });
+
+    it("should reject an http:// downgrade of the site host when insecure HTTP is allowed", async () => {
+      const original = process.env.ALLOW_INSECURE_HTTP;
+      process.env.ALLOW_INSECURE_HTTP = "true";
+      try {
+        await expect(client.get("http://test.example.com/wp-json/wp/v2/posts")).rejects.toThrow(WordPressAPIError);
+        expect(mockFetch).not.toHaveBeenCalled();
+      } finally {
+        if (original === undefined) delete process.env.ALLOW_INSECURE_HTTP;
+        else process.env.ALLOW_INSECURE_HTTP = original;
+      }
+    });
+
+    it("should leave relative endpoints on the site's REST API", async () => {
+      await client.get("//evil.example.net/posts");
+
+      expect(mockFetch).toHaveBeenCalledTimes(1);
+      expect(mockFetch.mock.calls[0][0]).toBe("https://test.example.com/wp-json/wp/v2/evil.example.net/posts");
+    });
+  });
+
   describe("Request Options", () => {
     it("should set correct headers", async () => {
       await client.get("posts");
@@ -632,6 +729,224 @@ describe("WordPressClient", () => {
       } finally {
         delete process.env.WORDPRESS_AUTH_HEADER_FALLBACK;
       }
+    });
+
+    it("never follows a redirect with API-key auth, since fetch would forward X-API-Key", async () => {
+      const apiKeyClient = new WordPressClient({
+        baseUrl: "https://test.example.com",
+        auth: { method: "api-key", apiKey: "secret-key" },
+      });
+      mockFetch.mockResolvedValueOnce({
+        ok: false,
+        status: 302,
+        headers: { get: (name) => (name === "location" ? "https://elsewhere.example/wp-json/wp/v2/posts" : null) },
+      });
+
+      await expect(apiKeyClient.get("posts")).rejects.toMatchObject({ code: "REDIRECT_BLOCKED", statusCode: 302 });
+      expect(mockFetch).toHaveBeenCalledTimes(1);
+      expect(mockFetch.mock.calls[0][1].headers["X-API-Key"]).toBe("secret-key");
+      expect(mockFetch.mock.calls[0][1].redirect).toBe("manual");
+    });
+
+    it("never follows a redirect with cookie auth, since fetch would forward X-WP-Nonce", async () => {
+      const cookieClient = new WordPressClient({
+        baseUrl: "https://test.example.com",
+        auth: { method: "cookie", nonce: "nonce-123" },
+      });
+      await cookieClient.get("posts");
+      expect(mockFetch.mock.calls[0][1].headers["X-WP-Nonce"]).toBe("nonce-123");
+      expect(mockFetch.mock.calls[0][1].redirect).toBe("manual");
+    });
+
+    it("never follows a redirect when a caller passes a credential header in any case", async () => {
+      await client.request("GET", "posts", null, { headers: { "x-api-key": "caller-key" } });
+      expect(mockFetch.mock.calls[0][1].redirect).toBe("manual");
+    });
+
+    it("lets fetch follow redirects when only Authorization carries credentials", async () => {
+      await client.get("posts");
+      expect(mockFetch.mock.calls[0][1].redirect).toBeUndefined();
+    });
+
+    describe("redirected POST", () => {
+      const redirectTo = (status, location) => ({
+        ok: false,
+        status,
+        headers: new Map([["location", location]]),
+      });
+      const created = () => ({
+        ok: true,
+        status: 201,
+        headers: new Map([["content-type", "application/json"]]),
+        arrayBuffer: vi.fn().mockResolvedValue(utf8Buf('{"id": 7}')),
+      });
+
+      it.each([301, 302, 303])("refuses a %i, which fetch would follow as a GET", async (status) => {
+        mockFetch.mockResolvedValueOnce(redirectTo(status, "https://www.test.example.com/wp-json/wp/v2/categories"));
+
+        await expect(client.post("categories", { name: "News" })).rejects.toMatchObject({
+          code: "REDIRECT_BLOCKED",
+          statusCode: status,
+        });
+        expect(mockFetch).toHaveBeenCalledTimes(1);
+        expect(mockFetch.mock.calls[0][1].redirect).toBe("manual");
+      });
+
+      it.each([307, 308])("still follows a same-origin %i with the method and body intact", async (status) => {
+        mockFetch.mockResolvedValueOnce(redirectTo(status, "/wp-json/wp/v2/categories/"));
+        mockFetch.mockResolvedValueOnce(created());
+
+        await expect(client.post("categories", { name: "News" })).resolves.toEqual({ id: 7 });
+        const [url, options] = mockFetch.mock.calls[1];
+        expect(url).toBe("https://test.example.com/wp-json/wp/v2/categories/");
+        expect(options).toMatchObject({ method: "POST", body: '{"name":"News"}', redirect: "manual" });
+      });
+
+      it("refuses a 308 to another origin, where fetch would drop the login", async () => {
+        mockFetch.mockResolvedValueOnce(redirectTo(308, "https://www.test.example.com/wp-json/wp/v2/categories"));
+
+        await expect(client.post("categories", { name: "News" })).rejects.toMatchObject({ code: "REDIRECT_BLOCKED" });
+        expect(mockFetch).toHaveBeenCalledTimes(1);
+      });
+
+      it("gives the Site URL advice only when the redirect leaves the site", async () => {
+        mockFetch.mockResolvedValueOnce(redirectTo(301, "/wp-json/wp/v2/moved/"));
+        const sameSite = await client.post("categories", { name: "News" }).catch((e) => e);
+        expect(sameSite.code).toBe("REDIRECT_BLOCKED");
+        expect(sameSite.message).toContain("/wp-json/wp/v2/moved/");
+        expect(sameSite.message).not.toContain("as the Site URL");
+
+        mockFetch.mockResolvedValueOnce(redirectTo(301, "https://www.test.example.com/wp-json/wp/v2/categories"));
+        await expect(client.post("categories", { name: "News" })).rejects.toThrow("as the Site URL");
+      });
+
+      it.each([undefined, "https://"])("refuses a redirect with the unusable location %s", async (location) => {
+        mockFetch.mockResolvedValueOnce(redirectTo(308, location));
+
+        await expect(client.post("categories", { name: "News" })).rejects.toMatchObject({ code: "REDIRECT_BLOCKED" });
+      });
+
+      it("releases the connection of a refused redirect", async () => {
+        const cancel = vi.fn().mockResolvedValue(undefined);
+        mockFetch.mockResolvedValueOnce({ ...redirectTo(301, "/elsewhere"), body: { cancel } });
+
+        await expect(client.post("categories", { name: "News" })).rejects.toMatchObject({ code: "REDIRECT_BLOCKED" });
+        expect(cancel).toHaveBeenCalledTimes(1);
+      });
+
+      it("stops a same-origin redirect loop", async () => {
+        mockFetch.mockResolvedValue(redirectTo(308, "/wp-json/wp/v2/categories"));
+
+        await expect(client.post("categories", { name: "News" })).rejects.toMatchObject({ code: "REDIRECT_BLOCKED" });
+        expect(mockFetch.mock.calls.length).toBeLessThanOrEqual(6);
+      });
+    });
+
+    describe.each(["PUT", "PATCH", "DELETE"])("redirected %s", (method) => {
+      const redirectTo = (status, location) => ({ ok: false, status, headers: new Map([["location", location]]) });
+
+      it("refuses a 303, which fetch would follow as a GET", async () => {
+        mockFetch.mockResolvedValueOnce(redirectTo(303, "/wp-json/wp/v2/posts"));
+
+        await expect(client.request(method, "posts/5", { title: "New" })).rejects.toMatchObject({
+          code: "REDIRECT_BLOCKED",
+          statusCode: 303,
+        });
+        expect(mockFetch).toHaveBeenCalledTimes(1);
+      });
+
+      it.each([301, 302, 307, 308])("still follows a same-origin %i with the method intact", async (status) => {
+        mockFetch.mockResolvedValueOnce(redirectTo(status, "/wp-json/wp/v2/posts/5/"));
+
+        await expect(client.request(method, "posts/5", { title: "New" })).resolves.toMatchObject({ id: 1 });
+        const [url, options] = mockFetch.mock.calls[1];
+        expect(url).toBe("https://test.example.com/wp-json/wp/v2/posts/5/");
+        expect(options).toMatchObject({ method, redirect: "manual" });
+      });
+    });
+
+    describe("index.php fallback", () => {
+      const answer = (status, body, headers = {}) => ({
+        ok: status < 300,
+        status,
+        headers: new Map(Object.entries(headers)),
+        arrayBuffer: vi.fn().mockResolvedValue(utf8Buf(body)),
+      });
+      const noPermalinks = () => answer(404, "<html>Not Found</html>");
+
+      it.each(["POST", "PUT", "PATCH", "DELETE"])("reports an unreadable %s answer, not a 404", async (method) => {
+        mockFetch.mockResolvedValueOnce(noPermalinks());
+        mockFetch.mockResolvedValueOnce(answer(200, 'PHP Warning: oops {"id":5}'));
+
+        await expect(client.request(method, "posts/5", { title: "New" })).rejects.toMatchObject({
+          code: "INVALID_JSON_RESPONSE",
+          statusCode: 200,
+        });
+        expect(mockFetch).toHaveBeenCalledTimes(2);
+      });
+
+      it("reports a lost connection on a write, not a 404, since it may have been saved", async () => {
+        mockFetch.mockResolvedValueOnce(noPermalinks());
+        mockFetch.mockRejectedValueOnce(new Error("socket hang up"));
+
+        await expect(client.post("posts", { title: "New" })).rejects.toThrow("Network connection lost");
+        expect(mockFetch).toHaveBeenCalledTimes(2);
+      });
+
+      it("follows a same-origin 308 with the method and body intact", async () => {
+        mockFetch.mockResolvedValueOnce(noPermalinks());
+        mockFetch.mockResolvedValueOnce(answer(308, "", { location: "/blog/index.php?rest_route=/wp/v2/posts" }));
+        mockFetch.mockResolvedValueOnce(answer(201, '{"id":9}'));
+
+        await expect(client.post("posts", { title: "New" })).resolves.toEqual({ id: 9 });
+        const [url, options] = mockFetch.mock.calls[2];
+        expect(url).toBe("https://test.example.com/blog/index.php?rest_route=/wp/v2/posts");
+        expect(options).toMatchObject({ method: "POST", body: '{"title":"New"}' });
+      });
+
+      it("reports a refused redirect when the first 404 did not come from WordPress", async () => {
+        mockFetch.mockResolvedValueOnce(noPermalinks());
+        mockFetch.mockResolvedValueOnce(answer(301, "", { location: "https://www.test.example.com/" }));
+
+        await expect(client.post("posts", { title: "New" })).rejects.toMatchObject({ code: "REDIRECT_BLOCKED" });
+      });
+
+      it("keeps WordPress's own 404 when the fallback is redirected", async () => {
+        mockFetch.mockResolvedValueOnce(answer(404, '{"code":"rest_post_invalid_id","message":"Invalid post ID."}'));
+        mockFetch.mockResolvedValueOnce(answer(301, "", { location: "https://www.test.example.com/" }));
+
+        await expect(client.delete("posts/999")).rejects.toMatchObject({
+          code: "rest_post_invalid_id",
+          statusCode: 404,
+        });
+      });
+
+      it("keeps the 404 of a GET whose fallback answers with a page", async () => {
+        mockFetch.mockResolvedValueOnce(noPermalinks());
+        mockFetch.mockResolvedValueOnce(answer(200, "<html>Home</html>"));
+
+        await expect(client.get("posts/5")).rejects.toMatchObject({ statusCode: 404 });
+      });
+    });
+
+    it("refuses redirects on the JWT token request so credentials are not resent", async () => {
+      const jwtClient = new WordPressClient({
+        baseUrl: "https://test.example.com",
+        auth: { method: "jwt", username: "testuser", password: "testpass", secret: "test-jwt-secret" },
+      });
+      mockFetch.mockResolvedValueOnce({
+        ok: true,
+        status: 200,
+        headers: new Map([["content-type", "application/json"]]),
+        json: vi.fn().mockResolvedValue({ token: "jwt-token-123" }),
+        text: vi.fn().mockResolvedValue('{"token": "jwt-token-123"}'),
+        arrayBuffer: vi.fn().mockResolvedValue(utf8Buf('{"token": "jwt-token-123"}')),
+      });
+
+      await jwtClient.authenticate();
+      const [url, options] = mockFetch.mock.calls[0];
+      expect(url).toBe("https://test.example.com/wp-json/jwt-auth/v1/token");
+      expect(options.redirect).toBe("error");
     });
 
     it("should handle custom headers", async () => {
@@ -805,6 +1120,75 @@ describe("WordPressClient", () => {
 
       const result = await client.get("posts");
       expect(result).toBe("<html>Not JSON</html>");
+    });
+
+    it.each(["POST", "PUT", "PATCH", "DELETE"])("rejects a %s answered with a page instead of JSON", async (method) => {
+      mockFetch.mockResolvedValue({
+        ok: true,
+        status: 200,
+        headers: new Map([["content-type", "text/html"]]),
+        arrayBuffer: vi.fn().mockResolvedValue(utf8Buf(`<html>Down for maintenance</html>${"x".repeat(5000)}`)),
+      });
+
+      const error = await client.request(method, "pages/5", { title: "New" }, { idempotent: true }).catch((e) => e);
+
+      expect(error).toBeInstanceOf(WordPressAPIError);
+      expect(error).toMatchObject({ code: "INVALID_JSON_RESPONSE", statusCode: 200 });
+      expect(error.message).toContain("Down for maintenance");
+      expect(error.message).toContain("may or may not have been saved");
+      expect(error.message.length).toBeLessThan(800);
+      expect(mockFetch).toHaveBeenCalledTimes(1);
+    });
+
+    it("keeps the error code when the page text looks like a network error", async () => {
+      mockFetch.mockResolvedValue({
+        ok: true,
+        status: 200,
+        headers: new Map(),
+        arrayBuffer: vi.fn().mockResolvedValue(utf8Buf("<html>Upstream said ECONNRESET</html>")),
+      });
+
+      await expect(
+        client.request("PUT", "posts/5", { title: "New" }, { idempotent: true, retries: 2 }),
+      ).rejects.toMatchObject({ code: "INVALID_JSON_RESPONSE", statusCode: 200 });
+      expect(mockFetch).toHaveBeenCalledTimes(1);
+    });
+
+    it.each([
+      ["direct", []],
+      ["index.php fallback", [404]],
+    ])("keeps a new application password out of the error (%s)", async (_label, firstStatuses) => {
+      for (const status of firstStatuses) {
+        mockFetch.mockResolvedValueOnce({
+          ok: false,
+          status,
+          headers: new Map(),
+          arrayBuffer: vi.fn().mockResolvedValue(utf8Buf("<html>Not Found</html>")),
+        });
+      }
+      mockFetch.mockResolvedValueOnce({
+        ok: true,
+        status: 201,
+        headers: new Map(),
+        arrayBuffer: vi.fn().mockResolvedValue(utf8Buf('PHP Warning: oops {"password":"not-a-real-password"}')),
+      });
+
+      const error = await client.createApplicationPassword(1, "Test app").catch((e) => e);
+
+      expect(error).toMatchObject({ code: "INVALID_JSON_RESPONSE" });
+      expect(error.message).toContain("may or may not have been saved");
+      expect(error.message).not.toContain("not-a-real-password");
+    });
+
+    it("accepts a write with an empty body", async () => {
+      mockFetch.mockResolvedValueOnce({
+        ok: true,
+        status: 200,
+        headers: new Map(),
+        arrayBuffer: vi.fn().mockResolvedValue(utf8Buf("")),
+      });
+
+      await expect(client.delete("posts/1")).resolves.toBeNull();
     });
 
     it("should handle very large responses", async () => {

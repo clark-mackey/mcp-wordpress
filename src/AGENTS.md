@@ -19,6 +19,8 @@ tools, the WordPress client, caching, security, performance, and config live in 
 - Errors: use the `WordPressAPIError` / `AuthenticationError` / `RateLimitError` hierarchy from `src/types/client.ts`
   and helpers in `src/utils/error.ts` / `enhancedError.ts` — don't throw raw `Error`.
 - Logging: use `src/utils/logger.ts`, not `console.*`.
+- Startup (`index.ts`): connect the stdio transport first, then run the site connection tests in the background. Nothing
+  that depends on a WordPress site answering may delay the connection.
 - Input sanitization: route all MCP tool input through `src/security/InputValidator.ts`, not ad hoc checks.
 - API docs (`src/docs/DocumentationGenerator.ts`, `npm run docs:generate` → `docs/api/`): a parameter's type, enum,
   minimum/maximum and default come from the tool's `inputSchema`. The name-keyed tables (`getAllowedValues`,

@@ -176,7 +176,7 @@ export class CacheTools {
         success: true,
         message: "Cache warmed with essential WordPress data.",
         cache_entries_after_warming: stats.cache.totalSize,
-        warmed_data: ["Current user information", "Categories", "Tags", "Site settings"],
+        warmed_data: ["Categories", "Tags", "Site settings"],
       };
     });
   }
@@ -220,7 +220,7 @@ export class CacheTools {
               static_data: `${formatDuration(SecurityConfig.cache.ttlPresets.static)} (site settings, user roles)`,
               semi_static_data: `${formatDuration(SecurityConfig.cache.ttlPresets.semiStatic)} (categories, tags, user profiles)`,
               dynamic_data: `${formatDuration(SecurityConfig.cache.ttlPresets.dynamic)} (posts, pages, comments)`,
-              session_data: `${formatDuration(SecurityConfig.cache.ttlPresets.session)} (authentication, current user)`,
+              session_data: `${formatDuration(SecurityConfig.cache.ttlPresets.session)} (authentication)`,
               realtime_data: `${formatDuration(SecurityConfig.cache.ttlPresets.realtime)} (real-time data)`,
             },
             current_stats: {

@@ -4,7 +4,7 @@ import { MediaQueryParams, UpdateMediaRequest, UploadMediaRequest } from "@/type
 import { preserveToolError } from "@/utils/error.js";
 import { displayTitle, htmlToPlainText } from "@/utils/htmlText.js";
 import { validateFilePath } from "@/utils/validation/security.js";
-import { parseId, parseIdAndForce, toolParams } from "./params.js";
+import { pageHint, parseId, parseIdAndForce, toolParams } from "./params.js";
 import { countedText } from "@/server/toolResult.js";
 
 /**
@@ -204,7 +204,8 @@ export class MediaTools {
         `Found ${media.length} media items:\n\n` +
         media
           .map((m) => `- ID ${m.id}: **${displayTitle(m.title.rendered)}** (${m.mime_type})\n  Link: ${m.source_url}`)
-          .join("\n");
+          .join("\n") +
+        pageHint(media.length, params);
       return countedText(content, media.length);
     } catch (_error) {
       preserveToolError("Failed to list media", _error);

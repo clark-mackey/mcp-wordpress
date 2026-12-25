@@ -239,8 +239,9 @@ export class HttpCacheWrapper {
     headers: Record<string, string>;
     cached?: boolean;
   }> {
-    // Don't cache error responses (unless specifically configured)
-    if (response.status >= 400) {
+    // Don't cache error responses (unless specifically configured), nor text: the client returns a
+    // non-JSON body as a string, typically a maintenance or bot-check page served with status 200.
+    if (response.status >= 400 || typeof response.data === "string") {
       return response;
     }
 

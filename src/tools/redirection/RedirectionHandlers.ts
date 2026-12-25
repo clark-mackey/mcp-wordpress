@@ -16,6 +16,7 @@
 import { WordPressClient } from "@/client/api.js";
 import { WordPressAPIError } from "@/types/client.js";
 import { preserveToolError } from "@/utils/error.js";
+import { decodeHtmlEntities } from "@/utils/htmlText.js";
 import { getUserAgent } from "@/utils/version.js";
 import { parseId } from "../params.js";
 import { pageCacheHit, pluginRestUrl, readFresh } from "../pluginRest.js";
@@ -271,12 +272,15 @@ async function checkConflicts(client: WordPressClient, wanted: Wanted, selfId?: 
 
 /** Fields the read-back differs in from what was requested. */
 function mismatches(item: Redirect, wanted: Wanted): string[] {
+  // Some sites store titles entity-encoded ("a -&gt; b" for "a -> b").
+  const storedTitle = item.title ?? "";
+  const sameTitle = storedTitle === wanted.title || decodeHtmlEntities(storedTitle) === wanted.title;
   const checks: Array<[string, unknown, unknown]> = [
     ["source", item.url === decoded(wanted.url) ? wanted.url : item.url, wanted.url],
     ["target", targetOf(item), wanted.target],
     ["code", Number(item.action_code), wanted.code],
     ["group", Number(item.group_id), wanted.group_id],
-    ["title", item.title ?? "", wanted.title],
+    ["title", sameTitle ? wanted.title : storedTitle, wanted.title],
     ["regex", Boolean(item.regex), wanted.regex],
     ["match", item.match_type, "url"],
     ["action", item.action_type, "url"],
@@ -303,7 +307,8 @@ function throwRedirectionError(prefix: string, error: unknown): never {
   if (error instanceof WordPressAPIError && error.statusCode === 404) {
     throw new Error(`${prefix}: the Redirection REST route was not found. Is the Redirection plugin active?`);
   }
-  if (error instanceof WordPressAPIError && (error.statusCode === 401 || error.statusCode === 403)) {
+  // Hosts that strip the login header can answer 403 rest_not_logged_in: a refused login, not a role problem.
+  if (error instanceof WordPressAPIError && error.statusCode === 403 && error.code !== "rest_not_logged_in") {
     throw new Error(
       `${prefix}: not permitted (${error.message}). Redirection's API needs the capability set by its ` +
         "redirection_role filter (manage_options by default), and a site access policy may block this route.",
@@ -373,14 +378,18 @@ export async function handleCreateRedirect(client: WordPressClient, params: Para
   return withErrors(`Failed to create the redirect from ${url}`, async () => {
     const group = await resolveGroup(client, params.group_id);
     const wanted: Wanted = { url, target, code, group_id: Number(group.id), title, regex };
-    const warning = await checkConflicts(client, wanted);
+    // Read before the conflict check, so a redirect added after that check always counts as new below.
     const newestBefore = Number((await listRedirects(client, {}, 0, 5)).items[0]?.id ?? 0);
+    let warning = await checkConflicts(client, wanted);
 
     const response = asPage<Redirect>(await client.post<unknown>(redirectionUrl(client, "redirect"), payload(wanted)));
-    const created = response.items.filter((item) => Number(item.id) > newestBefore);
+    const newer = response.items.filter((item) => Number(item.id) > newestBefore);
+    // Another redirect can be added in between; only one stored as requested is taken for ours. A lone new
+    // redirect is not filtered, so one stored altered is still reported by ID below.
+    const created = newer.length > 1 ? newer.filter((item) => mismatches(item, wanted).length === 0) : newer;
     if (created.length !== 1) {
       throw new Error(
-        `Redirection answered without ${created.length === 0 ? "a new redirect" : "a single new redirect"}. ` +
+        `Redirection answered without ${newer.length === 0 ? "a new redirect" : "a single new redirect"}. ` +
           "Check the redirects list before retrying, so the redirect is not added twice.",
       );
     }
@@ -392,6 +401,17 @@ export async function handleCreateRedirect(client: WordPressClient, params: Para
         `Redirect ${stored.id} was created but not stored as requested:\n${problems.join("\n")}\n` +
           "Correct it with wp_redirection_update_redirect or disable it with wp_redirection_set_enabled.",
       );
+    }
+    if (newer.length > 1) {
+      try {
+        warning = await checkConflicts(client, wanted, Number(stored.id));
+      } catch (error) {
+        throw new Error(
+          `Redirect ${stored.id} was created, but the conflict check repeated after saving failed: ` +
+            `${error instanceof Error ? error.message : String(error)} ` +
+            "Review the redirects list before retrying; wp_redirection_set_enabled can disable one.",
+        );
+      }
     }
     return [
       `✅ Redirect ${stored.id} created and verified: ${summary(stored)}`,

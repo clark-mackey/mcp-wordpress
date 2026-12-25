@@ -316,7 +316,7 @@ export interface SchemaMarkup {
   "@context": "https://schema.org";
 
   /** Schema type */
-  "@type": SchemaType | SchemaType[];
+  "@type": SchemaType | "FAQPage" | "WebSite" | SchemaType[];
 
   /** Schema properties (varies by type) */
   [key: string]: unknown;

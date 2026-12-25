@@ -148,7 +148,7 @@ export const SecurityConfig = {
       static: 4 * 60 * 60 * 1000, // 4 hours - site settings, user roles
       semiStatic: 2 * 60 * 60 * 1000, // 2 hours - categories, tags, user profiles
       dynamic: 15 * 60 * 1000, // 15 minutes - posts, pages, comments
-      session: 30 * 60 * 1000, // 30 minutes - authentication, current user
+      session: 30 * 60 * 1000, // 30 minutes - authentication
       realtime: 60 * 1000, // 1 minute - real-time data
     },
 

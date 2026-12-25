@@ -55,13 +55,13 @@ Request → Cache Check → API Call (if miss) → Cache Store → Response
 
 ### **Dynamic Data (15 minute TTL)**
 
-- Posts, pages, comments
+- Posts, pages, comments (a read for editing, `context=edit`, is always live, never cached)
 - Cache-Control: `public, max-age=900`
 - **Why**: Content changes frequently, shorter cache needed
 
 ### **Session Data (30 minute TTL)**
 
-- Authentication status, current user info
+- Authentication data (the current user is always read live, never cached)
 - Cache-Control: `private, max-age=1800`
 - **Why**: User-specific data, moderate stability
 
@@ -107,7 +107,6 @@ wp_cache_warm --site="site1"
 
 Warms cache with:
 
-- Current user information
 - Categories and tags
 - Site settings
 
@@ -171,8 +170,14 @@ The system automatically invalidates related cache entries when content changes:
 
 **User Operations:**
 
-- **Update User** → Clears user cache, current user cache
+- **Update User** → Clears user cache
 - **User Role Changes** → Clears capability-dependent caches
+
+**Site Settings:**
+
+- **Any Write** → Clears site settings
+
+These rules also run when a write fails, because WordPress may have saved it before the error (for example, a timeout).
 
 ### **Manual Invalidation**
 

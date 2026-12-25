@@ -21,7 +21,7 @@ import { LoggerFactory } from "@/utils/logger.js";
 import { handleToolError } from "@/utils/error.js";
 import { htmlToPlainText } from "@/utils/htmlText.js";
 import type { WordPressPost, WordPressPage } from "@/types/wordpress.js";
-import type { WordPressClientConfig } from "@/types/client.js";
+import { WordPressAPIError, type WordPressClientConfig } from "@/types/client.js";
 import type { SchemaType } from "@/types/seo.js";
 import type { SEOMetadata, SchemaMarkup } from "@/types/seo.js";
 
@@ -208,7 +208,8 @@ export class SEOWordPressClient extends WordPressClient {
   private async detectSEOPlugins(): Promise<void> {
     try {
       // Get list of installed plugins
-      const plugins = await this.get("/wp/v2/plugins");
+      // Relative endpoints are already prefixed with /wp-json/wp/v2.
+      const plugins = await this.get("plugins");
 
       if (!Array.isArray(plugins)) {
         this.logger.debug("Could not retrieve plugins list");
@@ -249,17 +250,22 @@ export class SEOWordPressClient extends WordPressClient {
   }
 
   /**
-   * Get SEO metadata for a post or page
+   * Get SEO metadata for a post or page. Pass `loaded` when the item was already read with context=edit.
    */
-  async getSEOMetadata(postId: number, type: "post" | "page" = "post"): Promise<SEODataResponse> {
+  async getSEOMetadata(
+    postId: number,
+    type: "post" | "page" = "post",
+    loaded?: WordPressPost | WordPressPage,
+  ): Promise<SEODataResponse> {
     this.logger.debug("Fetching SEO metadata", { postId, type, plugin: this.detectedPlugin });
 
     try {
       // Get the post/page with meta fields
       const content =
-        type === "post"
+        loaded ??
+        (type === "post"
           ? await this.getPost(postId, "edit") // edit context includes meta
-          : await this.getPage(postId, "edit");
+          : await this.getPage(postId, "edit"));
 
       if (!content) {
         throw new Error(`${type} with ID ${postId} not found`);
@@ -300,6 +306,21 @@ export class SEOWordPressClient extends WordPressClient {
       handleToolError(_error, "get SEO metadata", { postId, type });
       throw _error;
     }
+  }
+
+  /**
+   * One post, or the page with that ID when there is no such post, with its SEO data
+   */
+  async getItemWithSEO(id: number): Promise<(WordPressPost | WordPressPage) & { seoData: SEODataResponse }> {
+    let type: "post" | "page" = "post";
+    const content = await this.getPost(id, "edit").catch((error: unknown) => {
+      if (!(error instanceof WordPressAPIError) || error.statusCode !== 404) throw error;
+      type = "page";
+      return this.getPage(id, "edit");
+    });
+    // A non-JSON answer, such as a maintenance page sent with status 200, arrives here as a string.
+    if (content?.id !== id) throw new WordPressAPIError(`WordPress did not return ${type} ${id}`);
+    return { ...content, seoData: await this.getSEOMetadata(id, type, content) };
   }
 
   /**
@@ -458,80 +479,19 @@ export class SEOWordPressClient extends WordPressClient {
   }
 
   /**
-   * Get all posts with SEO metadata for site audit
+   * Post meta plus Yoast's data: the REST response has yoast_head_json beside `meta`, not inside it.
    */
-  async getAllPostsWithSEO(
-    params: {
-      postTypes?: string[];
-      maxPosts?: number;
-      includePages?: boolean;
-    } = {},
-  ): Promise<Array<(WordPressPost | WordPressPage) & { seoData?: SEODataResponse }>> {
-    this.logger.debug("Fetching all posts with SEO data for audit", params);
-
-    const maxPosts = params.maxPosts || 100;
-    const results: Array<(WordPressPost | WordPressPage) & { seoData?: SEODataResponse }> = [];
-
-    try {
-      // Get posts
-      const posts = await this.getPosts({
-        per_page: maxPosts,
-        status: ["publish"],
-        context: "edit", // Include meta fields
-      });
-
-      // Get pages if requested
-      let pages: WordPressPage[] = [];
-      if (params.includePages) {
-        pages = await this.getPages({
-          per_page: Math.max(20, Math.floor(maxPosts / 5)), // 20% allocation for pages
-          status: ["publish"],
-          context: "edit",
-        });
-      }
-
-      // Process posts
-      for (const post of posts || []) {
-        try {
-          const seoData = await this.getSEOMetadata(post.id, "post");
-          results.push({ ...post, seoData });
-        } catch (_error) {
-          // Include post without SEO data if metadata fetch fails
-          results.push(post);
-          this.logger.debug("Failed to get SEO data for post", { postId: post.id });
-        }
-      }
-
-      // Process pages
-      for (const page of pages) {
-        try {
-          const seoData = await this.getSEOMetadata(page.id, "page");
-          results.push({ ...page, seoData });
-        } catch (_error) {
-          // Include page without SEO data if metadata fetch fails
-          results.push(page);
-          this.logger.debug("Failed to get SEO data for page", { pageId: page.id });
-        }
-      }
-
-      this.logger.info("Retrieved posts with SEO data", {
-        totalPosts: posts?.length || 0,
-        totalPages: pages.length,
-        withSEOData: results.filter((r) => r.seoData).length,
-      });
-
-      return results;
-    } catch (_error) {
-      handleToolError(_error, "get all posts with SEO data", params);
-      throw _error;
-    }
+  private static metaOf(content: WordPressPost | WordPressPage): Record<string, unknown> {
+    const meta = (Array.isArray(content.meta) ? {} : content.meta || {}) as Record<string, unknown>;
+    const { yoast_head_json: yoastHead } = content as { yoast_head_json?: unknown };
+    return yoastHead ? { ...meta, yoast_head_json: yoastHead } : meta;
   }
 
   /**
    * Extract SEO metadata from WordPress post/page object
    */
   private extractSEOMetadata(content: WordPressPost | WordPressPage): SEOMetadata {
-    const meta = (Array.isArray(content.meta) ? {} : content.meta || {}) as Record<string, unknown>;
+    const meta = SEOWordPressClient.metaOf(content);
     const fields = this.pluginFields[this.detectedPlugin];
 
     // Extract basic metadata with plugin-specific field handling
@@ -596,7 +556,7 @@ export class SEOWordPressClient extends WordPressClient {
    * Extract schema markup from post meta
    */
   private extractSchemaMarkup(content: WordPressPost | WordPressPage): SchemaMarkup | undefined {
-    const meta = (Array.isArray(content.meta) ? {} : content.meta || {}) as Record<string, unknown>;
+    const meta = SEOWordPressClient.metaOf(content);
     const fields = this.pluginFields[this.detectedPlugin];
 
     const schemaData = this.getPluginSchemaData(meta, fields);
@@ -774,6 +734,7 @@ export class SEOWordPressClient extends WordPressClient {
         for (const post of testPosts) {
           try {
             const seoData = await this.getSEOMetadata(post.id);
+            result.canReadMetadata = true;
             if (seoData.title || seoData.description) {
               postsWithSEO++;
             }
@@ -783,7 +744,6 @@ export class SEOWordPressClient extends WordPressClient {
         }
 
         result.samplePostsWithSEO = postsWithSEO;
-        result.canReadMetadata = true;
       }
 
       // Write access is deliberately not tested: the old check edited the newest published
@@ -835,7 +795,7 @@ export class SEOWordPressClient extends WordPressClient {
    * Check if content has plugin-specific SEO data
    */
   private hasPluginData(content: WordPressPost | WordPressPage): boolean {
-    const meta = (Array.isArray(content.meta) ? {} : content.meta || {}) as Record<string, unknown>;
+    const meta = SEOWordPressClient.metaOf(content);
 
     switch (this.detectedPlugin) {
       case "yoast":
@@ -857,7 +817,7 @@ export class SEOWordPressClient extends WordPressClient {
    * Get raw plugin data for debugging purposes
    */
   private getRawPluginData(content: WordPressPost | WordPressPage): Record<string, unknown> {
-    const meta = (Array.isArray(content.meta) ? {} : content.meta || {}) as Record<string, unknown>;
+    const meta = SEOWordPressClient.metaOf(content);
 
     // Return the raw plugin-specific data based on detected plugin
     switch (this.detectedPlugin) {

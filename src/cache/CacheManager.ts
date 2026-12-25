@@ -456,7 +456,7 @@ export const CachePresets = {
     cacheControl: "public, max-age=900",
   },
 
-  // Session: authentication, current user
+  // Session: authentication
   SESSION: {
     ttl: 30 * 60 * 1000, // 30 minutes
     cacheControl: "private, max-age=1800",
