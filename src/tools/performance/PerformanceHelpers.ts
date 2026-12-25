@@ -412,7 +412,7 @@ export function calculateEstimatedImpact(recommendations: Array<{ priority: stri
   if (highImpact >= 3) return "Significant Performance Gains Expected";
   if (totalImpact >= 5) return "Moderate Performance Improvements";
   if (totalImpact > 0) return "Minor Performance Optimizations";
-  return "System Already Optimized";
+  return "No matching recommendations";
 }
 
 /**
@@ -425,7 +425,7 @@ export function convertToCSV(data: { currentMetrics: PerformanceMetrics }): stri
     `Total Requests,${metrics.requests.total},count`,
     `Average Response Time,${metrics.requests.averageResponseTime.toFixed(0)},ms`,
     `Success Rate,${((metrics.requests.successful / Math.max(metrics.requests.total, 1)) * 100).toFixed(1)},%`,
-    `Cache Hit Rate,${(metrics.cache.hitRate * 100).toFixed(1)},%`,
+    `Cache Hit Rate,${hasCacheActivity(metrics.cache) ? (metrics.cache.hitRate * 100).toFixed(1) : "n/a"},%`,
     `Cache Size,${metrics.cache.totalSize},entries`,
     `Memory Usage,${metrics.system.memoryUsage},percent`,
     `Uptime,${metrics.system.uptime},ms`,
@@ -447,7 +447,7 @@ export function createSummaryReport(data: {
     overallHealth: calculateHealthStatus(metrics),
     keyMetrics: {
       averageResponseTime: `${metrics.requests.averageResponseTime.toFixed(0)}ms`,
-      cacheEfficiency: `${(metrics.cache.hitRate * 100).toFixed(1)}%`,
+      cacheEfficiency: formatHitRate(metrics.cache),
       systemLoad: `${metrics.system.memoryUsage}%`,
       errorRate: `${((metrics.requests.failed / Math.max(metrics.requests.total, 1)) * 100).toFixed(2)}%`,
     },

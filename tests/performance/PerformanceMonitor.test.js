@@ -54,13 +54,21 @@ describe("PerformanceMonitor", () => {
       expect(metrics.requests.failed).toBe(0);
       expect(metrics.cache.hits).toBe(0);
       expect(metrics.cache.misses).toBe(0);
-      expect(metrics.system.activeConnections).toBeGreaterThanOrEqual(0);
-      expect(metrics.system.concurrentRequests).toBe(0);
+      expect(metrics.system).not.toHaveProperty("activeConnections");
+      expect(metrics).not.toHaveProperty("wordpress");
       expect(metrics.system.uptime).toBeGreaterThanOrEqual(0);
     });
   });
 
   describe("metric collection", () => {
+    it("measures CPU rather than generating a random value", () => {
+      const random = vi.spyOn(Math, "random").mockReturnValue(0.5);
+      monitor.updateSystemMetrics();
+      expect(random).not.toHaveBeenCalled();
+      expect(monitor.getMetrics().system.cpuUsage).toBeGreaterThanOrEqual(0);
+      random.mockRestore();
+    });
+
     it("should record successful request metrics", () => {
       monitor.recordRequest(150, true, "wp_list_posts");
 
@@ -137,7 +145,7 @@ describe("PerformanceMonitor", () => {
       expect(metrics.cache.totalSize).toBe(100);
       expect(metrics.cache.memoryUsageMB).toBeCloseTo(0.09765625, 5);
       expect(metrics.cache.evictions).toBe(5);
-      expect(metrics.cache.averageCacheTime).toBe(0.5);
+      expect(metrics.cache).not.toHaveProperty("averageCacheTime");
     });
 
     it("should track tool usage", () => {

@@ -690,8 +690,8 @@ describe("PerformanceHelpers", () => {
       expect(calculateEstimatedImpact(recommendations)).toBe("Minor Performance Optimizations");
     });
 
-    it("should detect already optimized when no recommendations", () => {
-      expect(calculateEstimatedImpact([])).toBe("System Already Optimized");
+    it("does not claim optimization when no recommendations match", () => {
+      expect(calculateEstimatedImpact([])).toBe("No matching recommendations");
     });
   });
 

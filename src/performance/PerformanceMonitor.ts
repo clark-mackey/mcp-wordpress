@@ -57,7 +57,6 @@ export interface PerformanceMetrics {
     totalSize: number;
     memoryUsageMB: number;
     evictions: number;
-    averageCacheTime: number;
   };
 
   // System Performance
@@ -69,17 +68,6 @@ export interface PerformanceMetrics {
     heapUsedMB: number;
     heapLimitMB: number;
     uptime: number;
-    activeConnections: number;
-    concurrentRequests: number;
-  };
-
-  // WordPress Specific
-  wordpress: {
-    authSuccessRate: number;
-    apiVersion: string;
-    siteHealth: "healthy" | "warning" | "critical";
-    averageDbResponseTime: number;
-    pluginCompatibility: number;
   };
 
   // Tool Usage
@@ -104,8 +92,8 @@ export interface PerformanceMetrics {
 export type PerformanceSnapshot = Omit<PerformanceMetrics, "tools">;
 
 export function toSnapshot(metrics: PerformanceSnapshot): PerformanceSnapshot {
-  const { timestamp, requests, cache, system, wordpress } = metrics;
-  return { timestamp, requests, cache, system, wordpress };
+  const { timestamp, requests, cache, system } = metrics;
+  return { timestamp, requests, cache, system };
 }
 
 export interface PerformanceAlert {
@@ -260,6 +248,8 @@ export class PerformanceMonitor {
   private alerts: PerformanceAlert[] = [];
   private config: PerformanceConfig;
   private startTime: number;
+  private lastCpuUsage = process.cpuUsage();
+  private lastCpuTime = process.hrtime.bigint();
   private responseTimes: number[] = [];
   private recentToolCalls: ToolCallRecord[] = [];
   private collectionTimer?: NodeJS.Timeout;
@@ -312,7 +302,6 @@ export class PerformanceMonitor {
         totalSize: 0,
         memoryUsageMB: 0,
         evictions: 0,
-        averageCacheTime: 0,
       },
       system: {
         cpuUsage: 0,
@@ -321,15 +310,6 @@ export class PerformanceMonitor {
         heapUsedMB: 0,
         heapLimitMB: 0,
         uptime: 0,
-        activeConnections: 0,
-        concurrentRequests: 0,
-      },
-      wordpress: {
-        authSuccessRate: 0,
-        apiVersion: "v2",
-        siteHealth: "healthy",
-        averageDbResponseTime: 0,
-        pluginCompatibility: 100,
       },
       tools: {
         mostUsedTool: "",
@@ -420,7 +400,6 @@ export class PerformanceMonitor {
       totalSize: (cacheStats.totalSize as number) || 0,
       memoryUsageMB: this.estimateCacheMemoryUsage((cacheStats.totalSize as number) || 0),
       evictions: (cacheStats.evictions as number) || 0,
-      averageCacheTime: 0.5, // Sub-millisecond average
     };
   }
 
@@ -441,8 +420,6 @@ export class PerformanceMonitor {
       heapUsedMB: toMB(memUsage.heapUsed),
       heapLimitMB: toMB(heapLimit),
       uptime: Date.now() - this.startTime,
-      activeConnections: 1, // Will be updated by connection manager
-      concurrentRequests: 0, // Will be updated by request manager
     };
   }
 
@@ -648,9 +625,12 @@ export class PerformanceMonitor {
    * Get CPU usage (simplified)
    */
   private getCpuUsage(): number {
-    // Simplified CPU usage estimation
-    // In production, use more sophisticated monitoring
-    return Math.round(Math.random() * 20 + 10); // 10-30% placeholder
+    const now = process.hrtime.bigint();
+    const elapsedMicros = Number(now - this.lastCpuTime) / 1000;
+    const usage = process.cpuUsage(this.lastCpuUsage);
+    this.lastCpuUsage = process.cpuUsage();
+    this.lastCpuTime = now;
+    return elapsedMicros > 0 ? Math.round(((usage.user + usage.system) / elapsedMicros) * 100) : 0;
   }
 
   /**
