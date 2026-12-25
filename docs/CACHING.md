@@ -173,6 +173,12 @@ The system automatically invalidates related cache entries when content changes:
 - **Update User** → Clears user cache
 - **User Role Changes** → Clears capability-dependent caches
 
+**Site Settings:**
+
+- **Any Write** → Clears site settings
+
+These rules also run when a write fails, because WordPress may have saved it before the error (for example, a timeout).
+
 ### **Manual Invalidation**
 
 ```bash

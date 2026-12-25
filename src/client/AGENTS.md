@@ -61,6 +61,10 @@ for the same reason — a plain `throw new Error(...)` silently discards this me
 works; `getCurrentUser()` must go through `this.request()`, not `super`, or the performance monitor misses it),
 `SEOWordPressClient` (Yoast/RankMath metadata), `MockWordPressClient` (tests/CI, no live WP backend).
 
+**Cached client rules**: writes invalidate in a `finally`, so a write that throws (WordPress may have saved it before a
+timeout) still clears the cache. Array values in `options.params` go out as one comma-separated value, never as repeated
+keys, because PHP keeps only the last repeated key.
+
 ## Work Guidance
 
 New auth methods or request-pipeline changes go in `api.ts`, matching existing method signatures.

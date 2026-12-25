@@ -460,6 +460,75 @@ describe("CachedWordPressClient", () => {
     });
   });
 
+  describe("array query params", () => {
+    const sentQuery = () => {
+      const endpoint = WordPressClient.prototype.requestWithMetadata.mock.calls.at(-1)[1];
+      return new URLSearchParams(endpoint.split("?")[1] ?? "");
+    };
+
+    it("sends an array filter as one comma-separated value, because PHP keeps only the last repeated key", async () => {
+      await cachedClient.getPosts({ categories: [1, 2, 3], tags: [7], status: ["publish", "draft"] });
+
+      expect(sentQuery().getAll("categories")).toEqual(["1,2,3"]);
+      expect(sentQuery().getAll("tags")).toEqual(["7"]);
+      expect(sentQuery().getAll("status")).toEqual(["publish,draft"]);
+    });
+
+    it("caches different array filters separately", async () => {
+      vi.clearAllMocks();
+
+      await cachedClient.getPosts({ categories: [1, 3] });
+      await cachedClient.getPosts({ categories: [2, 3] });
+      await cachedClient.getPosts({ categories: [1, 3] });
+
+      expect(WordPressClient.prototype.requestWithMetadata).toHaveBeenCalledTimes(2);
+    });
+
+    it("omits an empty array filter", async () => {
+      await cachedClient.getPosts({ categories: [], per_page: 5 });
+
+      expect(sentQuery().has("categories")).toBe(false);
+      expect(sentQuery().get("per_page")).toBe("5");
+    });
+
+    it("leaves keys repeated in the endpoint's own query string unchanged", async () => {
+      await cachedClient.request("GET", "posts?categories[]=1&categories[]=2");
+
+      expect(sentQuery().getAll("categories[]")).toEqual(["1", "2"]);
+    });
+  });
+
+  describe("invalidation after settings updates and failed writes", () => {
+    it("reads fresh site settings after an update, which WordPress takes as a POST", async () => {
+      vi.clearAllMocks();
+      await cachedClient.getSiteSettings();
+      await cachedClient.getSiteSettings();
+      expect(WordPressClient.prototype.requestWithMetadata).toHaveBeenCalledTimes(1);
+
+      await cachedClient.updateSiteSettings({ title: "New title" });
+      await cachedClient.getSiteSettings();
+
+      expect(WordPressClient.prototype.requestWithMetadata).toHaveBeenCalledTimes(2);
+    });
+
+    it.each([
+      ["POST", "posts"],
+      ["PUT", "posts/1"],
+      ["PATCH", "posts/1"],
+      ["DELETE", "posts/1"],
+    ])("invalidates after a %s that throws, and rethrows the original error", async (method, endpoint) => {
+      vi.clearAllMocks();
+      await cachedClient.getPosts();
+      const timeout = new Error("Request timeout");
+      WordPressClient.prototype.request.mockRejectedValueOnce(timeout);
+
+      await expect(cachedClient.request(method, endpoint, { title: "Saved anyway" })).rejects.toBe(timeout);
+      await cachedClient.getPosts();
+
+      expect(WordPressClient.prototype.requestWithMetadata).toHaveBeenCalledTimes(2);
+    });
+  });
+
   describe("cache management methods", () => {
     it("should provide cache statistics", () => {
       const stats = cachedClient.getCacheStats();

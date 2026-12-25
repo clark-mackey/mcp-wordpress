@@ -61,14 +61,14 @@ export class CachedWordPressClient extends WordPressClient {
 
     // Only cache GET requests
     if (upperMethod !== "GET" || !SecurityConfig.cache.enabled) {
-      const response = await super.request<T>(method, endpoint, data, options);
-
-      // Trigger cache invalidation for write operations
-      if (["POST", "PUT", "PATCH", "DELETE"].includes(upperMethod)) {
-        await this.handleCacheInvalidation(method, endpoint, data);
+      try {
+        return await super.request<T>(method, endpoint, data, options);
+      } finally {
+        // Also after an error: WordPress may have saved a write whose response timed out
+        if (["POST", "PUT", "PATCH", "DELETE"].includes(upperMethod)) {
+          await this.handleCacheInvalidation(method, endpoint, data);
+        }
       }
-
-      return response;
     }
 
     // Normalize endpoint/query params so both the HTTP request and cache key stay in sync
@@ -270,8 +270,12 @@ export class CachedWordPressClient extends WordPressClient {
     if (params) {
       for (const [key, value] of Object.entries(params)) {
         if (value === undefined || value === null) continue;
-        const values = Array.isArray(value) ? value : [value];
-        collectedParams[key] = values.map((item) => String(item));
+        if (Array.isArray(value)) {
+          // One comma-separated value: PHP keeps only the last of several repeated keys
+          collectedParams[key] = value.length > 0 ? [value.map((item) => String(item)).join(",")] : [];
+        } else {
+          collectedParams[key] = [String(value)];
+        }
       }
     }
 
