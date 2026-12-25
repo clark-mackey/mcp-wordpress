@@ -62,8 +62,10 @@ works; `getCurrentUser()` must go through `this.request()`, not `super`, or the 
 `SEOWordPressClient` (Yoast/RankMath metadata), `MockWordPressClient` (tests/CI, no live WP backend).
 
 **Cached client rules**: writes invalidate in a `finally`, so a write that throws (WordPress may have saved it before a
-timeout) still clears the cache. Array values in `options.params` go out as one comma-separated value, never as repeated
-keys, because PHP keeps only the last repeated key.
+timeout) still clears the cache. This covers `request()` and `requestWithMetadata()`, with relative endpoints or full
+`/wp-json/wp/v2/` URLs; plugin routes outside `/wp/v2` have no invalidation rules, so read them back with
+`requestWithMetadata()`. Array values in `options.params` go out as one comma-separated value, because PHP keeps only
+the last repeated key; keys that end in `[]` are repeated instead.
 
 ## Work Guidance
 
