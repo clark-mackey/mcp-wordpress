@@ -104,6 +104,20 @@ describe("HttpCacheWrapper upstream request counting", () => {
     expect(updated.data).toEqual({ id: 2 });
   });
 
+  it("does not cache a text page served with status 200", async () => {
+    const requestFn = vi
+      .fn()
+      .mockResolvedValueOnce({ data: "<html>Checking your browser</html>", status: 200, headers: {} })
+      .mockResolvedValueOnce({ data: [{ id: 1 }], status: 200, headers: {} });
+
+    const page = await httpCache.request(requestFn, baseOptions);
+    expect(page.data).toBe("<html>Checking your browser</html>");
+
+    const recovered = await httpCache.request(requestFn, baseOptions);
+    expect(requestFn).toHaveBeenCalledTimes(2);
+    expect(recovered.data).toEqual([{ id: 1 }]);
+  });
+
   it("forces an upstream request after explicit invalidation", async () => {
     const requestFn = vi.fn().mockResolvedValue({ data: { id: 1 }, status: 200, headers: {} });
 

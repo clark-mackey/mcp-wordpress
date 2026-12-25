@@ -346,7 +346,8 @@ export class CachedWordPressClient extends WordPressClient {
 
     switch (method.toUpperCase()) {
       case "POST":
-        operationType = "create";
+        // WordPress updates settings with a POST; there is nothing to create.
+        operationType = resource === "settings" ? "update" : "create";
         break;
       case "PUT":
       case "PATCH":

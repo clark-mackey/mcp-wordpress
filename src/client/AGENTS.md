@@ -57,11 +57,22 @@ genuinely untyped error (e.g. a raw network `Error`) gets wrapped, with the code
 `preserveToolError()` (`src/utils/error.ts`) when rewrapping a caught client error with an operation-specific message,
 for the same reason — a plain `throw new Error(...)` silently discards this metadata.
 
+**Non-JSON success answers**: a write (any method but GET) answered with 2xx and a non-JSON body throws
+`WordPressAPIError` with code `INVALID_JSON_RESPONSE`, because its outcome is unknown; `CachedWordPressClient` still
+invalidates the cache for it. The message quotes the start of the answer, except for `application-passwords` (it would
+contain the new password), so classify errors by `code`/`statusCode`, never by searching the message. An empty body is a
+valid answer (`null`). A GET returns the text, except `users/me`, which throws. The `index.php` fallback follows the
+same rule for writes, and a write whose fallback request fails reports that failure, not the original 404.
+
+**Redirects** (`fetchWithSafeRedirects`, also used by the `index.php` fallback): requests with a credential in a custom
+header, and every write, use `redirect: "manual"` and throw `REDIRECT_BLOCKED` (fetch would turn a write into a GET on
+303, and a POST also on 301/302). The one exception is a write without such a header, which follows up to five
+same-origin hops that keep its method: 307/308, plus 301/302 for PUT, PATCH and DELETE. If the fallback is refused this
+way, a 404 with a WordPress error code from the first request wins.
+
 **Subclasses**: `CachedWordPressClient` (transparent GET caching + write-invalidation via `src/cache/`; except
 `GET users/me`, which `request()` always sends to WordPress because the auth tools use it to check that the login still
 works; `getCurrentUser()` must go through `this.request()`, not `super`, or the performance monitor misses it),
-`SEOWordPressClient` (Yoast/RankMath metadata), `MockWordPressClient` (tests/CI, no live WP backend).
-**Subclasses**: `CachedWordPressClient` (transparent GET caching + write-invalidation via `src/cache/`),
 `SEOWordPressClient` (Yoast/RankMath/SEOPress metadata; Yoast's `yoast_head_json` sits beside `meta` in the REST
 response, so read content through `metaOf()`), `MockWordPressClient` (tests/CI, no live WP backend).
 

@@ -53,6 +53,25 @@ describe("post handler error propagation", () => {
   });
 });
 
+describe("post writes with an unreadable answer", () => {
+  it.each(CASES.filter(([label]) => ["update post", "delete post"].includes(label)))(
+    "%s keeps the warning when the page text contains 404",
+    async (label, method, run) => {
+      const unreadable = new WordPressAPIError(
+        'The change may or may not have been saved. The answer starts with: <link href="a.css?ver=1404">',
+        200,
+        "INVALID_JSON_RESPONSE",
+      );
+
+      const error = await run(makeClient(method, unreadable)).catch((e) => e);
+
+      expect(error).toBeInstanceOf(WordPressAPIError);
+      expect(error.code).toBe("INVALID_JSON_RESPONSE");
+      expect(error.message).toContain(`Failed to ${label}: The change may or may not have been saved`);
+    },
+  );
+});
+
 describe("post tools through ToolRegistry", () => {
   function createRegistry(client) {
     const registered = new Map();

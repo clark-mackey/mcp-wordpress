@@ -3,6 +3,7 @@ import { CachedWordPressClient } from "@/client/CachedWordPressClient.js";
 import { WordPressClient } from "@/client/api.js";
 import { CacheManager } from "@/cache/CacheManager.js";
 import { SecurityConfig } from "@/security/SecurityConfig.js";
+import { WordPressAPIError } from "@/types/client.js";
 
 // Mock the SecurityConfig
 vi.mock("../../dist/security/SecurityConfig.js", () => ({
@@ -458,6 +459,29 @@ describe("CachedWordPressClient", () => {
       // incorrectly return the stale cached "Original Title".
       const secondRead = await cachedClient.getPost(1);
       expect(secondRead.title.rendered).toBe("Updated Title");
+    });
+
+    it("reads settings again after an update, which WordPress takes as a POST", async () => {
+      await cachedClient.getSiteSettings();
+      const readsBefore = WordPressClient.prototype.requestWithMetadata.mock.calls.length;
+
+      await cachedClient.updateSiteSettings({ title: "New" });
+
+      await cachedClient.getSiteSettings();
+      expect(WordPressClient.prototype.requestWithMetadata.mock.calls.length).toBe(readsBefore + 1);
+    });
+
+    it("drops cached reads after a write with an unreadable answer, since it may have been saved", async () => {
+      await cachedClient.getPost(1);
+      const readsBefore = WordPressClient.prototype.requestWithMetadata.mock.calls.length;
+      WordPressClient.prototype.request.mockRejectedValueOnce(
+        new WordPressAPIError("Not JSON", 200, "INVALID_JSON_RESPONSE"),
+      );
+
+      await expect(cachedClient.request("PUT", "posts/1", { title: "New" })).rejects.toThrow("Not JSON");
+
+      await cachedClient.getPost(1);
+      expect(WordPressClient.prototype.requestWithMetadata.mock.calls.length).toBe(readsBefore + 1);
     });
   });
 

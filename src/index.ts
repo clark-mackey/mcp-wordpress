@@ -69,22 +69,6 @@ class MCPWordPressServer {
     // process.argv[1] is the entry script path (e.g. dist/dxt-entry.js), not argv[0] which is the node binary
     const isDXTMode = ConfigHelpers.isDXT() || process.argv[1]?.includes("dxt-entry");
 
-    if (!this.initialized && !isDXTMode) {
-      this.logger.info("Testing connections to configured WordPress sites...", {
-        siteCount: this.wordpressClients.size,
-      });
-      try {
-        await this.testClientConnections();
-      } catch (_error) {
-        this.logger.warn("Connection test failed - continuing with server startup", {
-          _error: getErrorMessage(_error),
-        });
-      }
-    } else if (isDXTMode) {
-      this.logger.info("DXT mode detected - skipping connection tests for faster startup");
-      this.initialized = true;
-    }
-
     this.logger.info("Starting MCP WordPress Server...", {
       version: getDisplayVersion(),
       sites: this.wordpressClients.size,
@@ -100,6 +84,22 @@ class MCPWordPressServer {
 
     // Keep the process alive
     process.stdin.resume();
+
+    // Test the sites only after connecting, and without waiting: slow sites must not push startup
+    // past the MCP client's connection timeout.
+    if (isDXTMode) {
+      this.logger.info("DXT mode detected - skipping connection tests for faster startup");
+      this.initialized = true;
+    } else if (!this.initialized) {
+      this.logger.info("Testing connections to configured WordPress sites...", {
+        siteCount: this.wordpressClients.size,
+      });
+      void this.testClientConnections().catch((_error) => {
+        this.logger.warn("Connection test failed - server keeps running", {
+          _error: getErrorMessage(_error),
+        });
+      });
+    }
   }
 
   /**

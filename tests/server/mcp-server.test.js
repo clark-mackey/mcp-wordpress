@@ -1,4 +1,5 @@
 import { vi } from "vitest";
+import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 
 const mockLoadClientConfigurations = vi.fn();
 
@@ -11,6 +12,7 @@ vi.mock("../../dist/config/ServerConfiguration.js", () => ({
 }));
 
 const { MCPWordPressServer, runHealthCheck } = await import("../../dist/index.js");
+const { ConnectionTester } = await import("../../dist/server/ConnectionTester.js");
 const { MockWordPressClient } = await import("../../dist/client/MockWordPressClient.js");
 
 describe("MCPWordPressServer", () => {
@@ -44,6 +46,60 @@ describe("MCPWordPressServer", () => {
       const server = new MCPWordPressServer();
       expect(typeof server.run).toBe("function");
       expect(typeof server.shutdown).toBe("function");
+    });
+  });
+
+  describe("startup", () => {
+    let connectSpy;
+    let resumeSpy;
+
+    beforeEach(() => {
+      connectSpy = vi.spyOn(McpServer.prototype, "connect").mockResolvedValue(undefined);
+      resumeSpy = vi.spyOn(process.stdin, "resume").mockImplementation(() => process.stdin);
+    });
+
+    afterEach(() => {
+      vi.restoreAllMocks();
+    });
+
+    const clientWithPing = (ping) => {
+      const client = new MockWordPressClient({
+        baseUrl: "https://demo.wordpress.com",
+        auth: { method: "app-password", username: "user", appPassword: "mock-password" },
+      });
+      client.ping = ping;
+      return client;
+    };
+
+    it("connects the transport before testing sites and does not wait for a slow one", async () => {
+      const ping = vi.fn(() => new Promise(() => {}));
+      mockLoadClientConfigurations.mockResolvedValue({
+        clients: new Map([["slow", clientWithPing(ping)]]),
+        configs: [],
+      });
+
+      const outcome = await Promise.race([
+        new MCPWordPressServer().run().then(() => "started"),
+        new Promise((resolve) => setTimeout(() => resolve("blocked"), 1000)),
+      ]);
+
+      expect(outcome).toBe("started");
+      expect(resumeSpy).toHaveBeenCalled();
+      expect(ping).toHaveBeenCalledTimes(1);
+      expect(connectSpy.mock.invocationCallOrder[0]).toBeLessThan(ping.mock.invocationCallOrder[0]);
+    });
+
+    it("keeps running when the background site tests fail", async () => {
+      const testSpy = vi.spyOn(ConnectionTester, "testClientConnections").mockRejectedValue(new Error("boom"));
+      mockLoadClientConfigurations.mockResolvedValue({
+        clients: new Map([["default", clientWithPing(vi.fn())]]),
+        configs: [],
+      });
+
+      // An unhandled rejection here would fail the test run.
+      await expect(new MCPWordPressServer().run()).resolves.toBeUndefined();
+      await new Promise((resolve) => setTimeout(resolve, 0));
+      expect(testSpy).toHaveBeenCalledTimes(1);
     });
   });
 
