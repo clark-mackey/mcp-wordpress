@@ -55,6 +55,7 @@ import type {
   KeywordResearchResult,
   KeywordSuggestion,
 } from "@/types/seo.js";
+import { WordPressAPIError } from "@/types/client.js";
 import type { WordPressPost } from "@/types/wordpress.js";
 
 /**
@@ -223,18 +224,20 @@ export class SEOTools {
       try {
         validateRequired(params, ["postId", "schemaType"]);
 
-        // The post is fetched first: its last modification is part of the cache key.
+        // The post and the site data are fetched first: the post's last modification and the site data are part of
+        // the cache key.
         const post = await client.getPost(params.postId as number);
         if (!post) {
           throw new Error(`Post ${params.postId as number} not found`);
         }
-        const cacheKey = seoResultKey("schema", params, post);
+        const siteConfig = await this.getSiteConfig(client);
+        const cacheKey = seoResultKey("schema", { ...params, siteConfig }, post);
         const cached = await this.getCachedResult(cacheKey);
         if (cached) {
           return cached as SchemaMarkup;
         }
 
-        const schema = await this.createSchema(client, post as WordPressPost, params);
+        const schema = await this.createSchema(post as WordPressPost, params, siteConfig);
 
         await this.cacheResult(cacheKey, schema, "schema");
 
@@ -532,26 +535,34 @@ export class SEOTools {
     return await bulkOps.bulkUpdateMetadata(params, progressCallback);
   }
 
-  private async createSchema(
-    client: WordPressClient,
-    post: WordPressPost,
-    params: SEOToolParams,
-  ): Promise<SchemaMarkup> {
+  private async getSiteConfig(client: WordPressClient): Promise<{ name: string; url: string; description?: string }> {
     const siteUrl = client.getSiteUrl();
     // Only administrators may read the settings; for others the host name stands in for the site title.
-    const settings = await client.getSiteSettings().catch(() => undefined);
+    const settings = await client.getSiteSettings().catch((error: unknown) => {
+      if (error instanceof WordPressAPIError && (error.statusCode === 401 || error.statusCode === 403)) {
+        return undefined;
+      }
+      throw error;
+    });
+    return {
+      name: settings?.title || new URL(siteUrl).hostname,
+      url: siteUrl,
+      ...(settings?.description && { description: settings.description }),
+    };
+  }
 
+  private async createSchema(
+    post: WordPressPost,
+    params: SEOToolParams,
+    siteConfig: { name: string; url: string; description?: string },
+  ): Promise<SchemaMarkup> {
     // Generate schema markup
     const options = {
       includeAuthor: true,
       includeOrganization: true,
       includeBreadcrumbs: params.schemaType === "BreadcrumbList",
       includeImages: true,
-      siteConfig: {
-        name: settings?.title || new URL(siteUrl).hostname,
-        url: siteUrl,
-        ...(settings?.description && { description: settings.description }),
-      },
+      siteConfig,
       customProperties: {
         ...(params.focusKeywords && { keywords: params.focusKeywords }),
       },

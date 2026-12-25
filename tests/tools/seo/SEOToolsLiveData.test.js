@@ -31,6 +31,7 @@ describe("wp_seo_get_live_data", () => {
       if (endpoint.startsWith("plugins")) return [{ plugin: "wordpress-seo/wp-seo", status: "active" }];
       if (endpoint.startsWith("posts/123?")) return item(123, "post");
       if (endpoint.startsWith("pages/7?")) return item(7, "page");
+      if (endpoint.startsWith("posts/503?")) return "<html><body>Down for maintenance</body></html>";
       if (/^(posts|pages)\/500\?/.test(endpoint)) throw new WordPressAPIError("Server error", 500);
       if (/^(posts|pages)\/\d+\?/.test(endpoint)) throw new WordPressAPIError("Invalid post ID.", 404);
       if (/^(posts|pages)(\?|$)/.test(endpoint)) return [item(1, "post")];
@@ -60,6 +61,10 @@ describe("wp_seo_get_live_data", () => {
 
   it("fails for an unknown ID instead of returning other items", async () => {
     await expect(live(999)).rejects.toThrow("Invalid post ID.");
+  });
+
+  it("fails when WordPress answers with a page of HTML instead of the item", async () => {
+    await expect(live(503)).rejects.toThrow("WordPress did not return post 503");
   });
 
   it("does not look for a page after an error other than 404", async () => {

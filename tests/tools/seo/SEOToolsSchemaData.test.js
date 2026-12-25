@@ -61,6 +61,31 @@ describe("wp_seo_generate_schema data", () => {
     expect(review.reviewRating).toMatchObject({ ratingValue: 4, bestRating: 5 });
   });
 
+  it.each([
+    ["an upload path", '<p>Nice.</p><img src="https://shop.example.org/uploads/2026/01/k.jpg">'],
+    ["opening hours", "<p>Open 24/7.</p>"],
+    ["a share of people", "<p>3 out of 10 people agree.</p>"],
+    ["a large number", "<p>Used by 8 out of 10,000 shops.</p>"],
+    ["part of a decimal number", "<p>It gets 4,5 out of 5.</p>"],
+  ])("does not read %s as a rating", async (_what, content) => {
+    expect(await generate("Review", { content })).not.toHaveProperty("reviewRating");
+  });
+
+  it.each(["<h2>4.5 out of 5</h2><p>Great value.</p>", "<p>We give it 4.5 out of 5 stars overall.</p>"])(
+    "reads the rating in %s",
+    async (content) => {
+      expect((await generate("Review", { content })).reviewRating).toMatchObject({ ratingValue: 4.5, bestRating: 5 });
+    },
+  );
+
+  it("fails on a temporary settings error instead of publishing the host name as the site name", async () => {
+    const getSiteSettings = vi.fn(async () => {
+      throw new WordPressAPIError("Server error", 500);
+    });
+
+    await expect(generate("Organization", { getSiteSettings })).rejects.toThrow("Server error");
+  });
+
   it("does not invent an event date", async () => {
     expect(await generate("Event")).not.toHaveProperty("startDate");
   });

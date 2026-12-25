@@ -318,6 +318,8 @@ export class SEOWordPressClient extends WordPressClient {
       type = "page";
       return this.getPage(id, "edit");
     });
+    // A non-JSON answer, such as a maintenance page sent with status 200, arrives here as a string.
+    if (content?.id !== id) throw new WordPressAPIError(`WordPress did not return ${type} ${id}`);
     return { ...content, seoData: await this.getSEOMetadata(id, type, content) };
   }
 
@@ -474,76 +476,6 @@ export class SEOWordPressClient extends WordPressClient {
     });
 
     return results;
-  }
-
-  /**
-   * Get all posts with SEO metadata for site audit
-   */
-  async getAllPostsWithSEO(
-    params: {
-      postTypes?: string[];
-      maxPosts?: number;
-      includePages?: boolean;
-    } = {},
-  ): Promise<Array<(WordPressPost | WordPressPage) & { seoData?: SEODataResponse }>> {
-    this.logger.debug("Fetching all posts with SEO data for audit", params);
-
-    const maxPosts = params.maxPosts || 100;
-    const results: Array<(WordPressPost | WordPressPage) & { seoData?: SEODataResponse }> = [];
-
-    try {
-      // Get posts
-      const posts = await this.getPosts({
-        per_page: maxPosts,
-        status: ["publish"],
-        context: "edit", // Include meta fields
-      });
-
-      // Get pages if requested
-      let pages: WordPressPage[] = [];
-      if (params.includePages) {
-        pages = await this.getPages({
-          per_page: Math.max(20, Math.floor(maxPosts / 5)), // 20% allocation for pages
-          status: ["publish"],
-          context: "edit",
-        });
-      }
-
-      // Process posts
-      for (const post of posts || []) {
-        try {
-          const seoData = await this.getSEOMetadata(post.id, "post");
-          results.push({ ...post, seoData });
-        } catch (_error) {
-          // Include post without SEO data if metadata fetch fails
-          results.push(post);
-          this.logger.debug("Failed to get SEO data for post", { postId: post.id });
-        }
-      }
-
-      // Process pages
-      for (const page of pages) {
-        try {
-          const seoData = await this.getSEOMetadata(page.id, "page");
-          results.push({ ...page, seoData });
-        } catch (_error) {
-          // Include page without SEO data if metadata fetch fails
-          results.push(page);
-          this.logger.debug("Failed to get SEO data for page", { pageId: page.id });
-        }
-      }
-
-      this.logger.info("Retrieved posts with SEO data", {
-        totalPosts: posts?.length || 0,
-        totalPages: pages.length,
-        withSEOData: results.filter((r) => r.seoData).length,
-      });
-
-      return results;
-    } catch (_error) {
-      handleToolError(_error, "get all posts with SEO data", params);
-      throw _error;
-    }
   }
 
   /**

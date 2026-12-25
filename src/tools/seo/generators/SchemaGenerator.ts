@@ -880,8 +880,11 @@ export class SchemaGenerator {
     bestRating?: number;
     worstRating?: number;
   } {
-    // Look for rating patterns in content
-    const ratingMatch = content.match(/(\d+(?:\.\d+)?)\s*(?:out of|\/)\s*(\d+)/i);
+    // Only "4.5 out of 5": a slash also occurs in paths, dates and "24/7". A lower-case word after it, other than
+    // stars or points, means a share ("3 out of 10 people"), not a rating.
+    const ratingMatch = this.extractTextContent(content).match(
+      /(?<![\d.,])(\d+(?:\.\d+)?) out of (\d+)(?![.,]?\d| (?!(?:stars?|points?)\b)[a-z])/,
+    );
 
     if (ratingMatch) {
       return {

@@ -52,6 +52,8 @@ const INERT_JSON_SCRIPT_PATTERN =
   // `type` must be the first attribute (browsers use the first one), and only id, class and data-*
   // may follow, so a src, a second type or "type=" inside another attribute's value never matches.
   /<script\s+type\s*=\s*(?:"application\/(?:ld\+)?json"|'application\/(?:ld\+)?json'|application\/(?:ld\+)?json(?=[\s>]))(?:\s+(?:id|class|data-[\w-]+)\s*=\s*(?:"[^"<>]*"|'[^'<>]*'|[^\s"'<>]+))*\s*>[\s\S]*?<\/script\s*>/gi;
+// A javascript: URL as an attribute value. JSON-LD text may mention "javascript:", but not after `=` or `="`.
+const JAVASCRIPT_ATTRIBUTE_PATTERN = /=\s*(?:"[^"]*|'[^']*|[^\s"'>\\=]*)javascript\s*:/i;
 const SQL_INJECTION_PATTERN = /('|(\\')|(;)|(\\x00)|(\\n)|(\\r)|(\\x1a)|(\\x22)|(\\x27)|(\\x5c)|(\\x60))/i;
 
 /**
@@ -90,9 +92,14 @@ export function isUnsafeWordPressContent(value: string): boolean {
     previous = checked;
     checked = checked.replace(INERT_JSON_SCRIPT_PATTERN, (block, offset: number, whole: string) => {
       const body = block.slice("<script".length);
-      const before = whole.slice(0, offset);
-      const endsComment = before.lastIndexOf("<!--") > before.lastIndexOf("-->") && /--!?>/.test(body);
-      const mayBeLive = endsComment || SCRIPT_TAG_PATTERN.test(body) || EVENT_HANDLER_PATTERN.test(body);
+      // The body is tested first: searching back through the content for every block is slow.
+      const endsComment =
+        /--!?>/.test(body) && whole.lastIndexOf("<!--", offset - 1) > whole.lastIndexOf("-->", offset - 1);
+      const mayBeLive =
+        endsComment ||
+        SCRIPT_TAG_PATTERN.test(body) ||
+        EVENT_HANDLER_PATTERN.test(body) ||
+        JAVASCRIPT_ATTRIBUTE_PATTERN.test(body);
       return mayBeLive ? block : "";
     });
   } while (checked !== previous);

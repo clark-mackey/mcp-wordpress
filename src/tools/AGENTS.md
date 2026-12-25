@@ -131,11 +131,13 @@ X-WP-Total header is not exposed to tools; never label a page's size as a site t
 description ("default: full") must be the one the code applies, and a documented parameter must change the result —
 remove one the code ignores rather than keep it. SEO results are cached under `seoResultKey()` keys with
 `SEOCacheManager.ttlFor()` TTLs (seconds); a post-based tool fetches the post before the cache lookup, because the
-post's last modification is part of the key (contract: `src/cache/AGENTS.md`).
+post's last modification is part of the key; the schema key also holds the site name and description (contract:
+`src/cache/AGENTS.md`).
 
 **SEO data is never made up**: `wp_seo_generate_schema` leaves out values it does not know (author, rating, event date),
-takes the site name and URL from the site, and merges `customData` last. A Search Console API error fails the call; only
-an answer without rows means "no position". `wp_seo_get_live_data` returns the one item `postId` names, post or page.
+takes the site name and URL from the site (the host name only if the login may not read the settings), and merges
+`customData` last. A Search Console API error fails the call; only an answer without rows means "no position".
+`wp_seo_get_live_data` returns the one item `postId` names, post or page.
 
 **Shared imports**: `@/client/api.js` (`WordPressClient`), `@/utils/error.js`, `@/types/wordpress.js`,
 `@/utils/validation/security.js` (`sanitizeHtml`), `@/utils/htmlText.js` (`displayTitle`, `htmlToPlainText`),

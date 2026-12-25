@@ -17,8 +17,8 @@ Owns `src/security/` (12 files, barrel-exported via `index.ts`).
   `isUnsafePlainText` (script tags, `javascript:`/`data:` URLs, event-handler attributes), except parameters named
   `content`/`excerpt` (WordPress post/page/comment body text), which get the narrower `isUnsafeWordPressContent` so
   legitimate Gutenberg block markup isn't rejected. That function skips inert JSON `<script>` blocks, except one that
-  ends an open comment or holds `<script` or an event handler: its opener may be fake. **Do not confuse
-  `InputSanitizer.sanitizeHtml()` here with the differently-purposed `sanitizeHtml()` in
+  ends an open comment or holds `<script`, an event handler or a `javascript:` attribute value: its opener may be fake.
+  **Do not confuse `InputSanitizer.sanitizeHtml()` here with the differently-purposed `sanitizeHtml()` in
   `src/utils/validation/security.ts`** — the latter post-processes already-fetched WordPress content for read-side
   output (used by `PostHandlers.ts`), not incoming tool-call arguments; the two are unrelated despite the identical
   name.

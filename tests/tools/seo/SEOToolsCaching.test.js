@@ -85,6 +85,14 @@ describe("SEO result caching", () => {
     expect(generate).toHaveBeenCalledTimes(3);
   });
 
+  it("keys schema markup by the site title", async () => {
+    const schema = () => tools.generateSchema(client, { postId: 9201, site: "s1", schemaType: "Organization" });
+
+    expect((await schema()).name).toBe("Example");
+    client.getSiteSettings.mockResolvedValue({ title: "Renamed" });
+    expect((await schema()).name).toBe("Renamed");
+  });
+
   it("keys generated metadata by focus keywords and post edits", async () => {
     const generate = vi.spyOn(tools.metaGenerator, "generateMetadata");
     const meta = (focusKeywords) => tools.generateMetadata(client, { postId: 9201, site: "s1", focusKeywords });
