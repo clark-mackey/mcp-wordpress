@@ -37,7 +37,7 @@ describe("ContentEditTools", () => {
 
     expect(mockClient.requestWithMetadata).toHaveBeenCalledWith(
       "GET",
-      "https://site.test/wp-json/wp/v2/pages/5?context=edit",
+      expect.stringMatching(/^https:\/\/site\.test\/wp-json\/wp\/v2\/pages\/5\?context=edit&_nocache=[\w-]+$/),
       null,
       expect.objectContaining({ headers: expect.any(Object) }),
     );
@@ -106,8 +106,8 @@ describe("ContentEditTools", () => {
       id: 6,
       edits: [{ old_string: "Book a consult.", new_string: "Book." }],
     });
-    expect(mockClient.requestWithMetadata.mock.calls[0][1]).toBe(
-      "https://site.test/wp-json/wp/v2/posts/6?context=edit",
+    expect(mockClient.requestWithMetadata.mock.calls[0][1]).toMatch(
+      /^https:\/\/site\.test\/wp-json\/wp\/v2\/posts\/6\?context=edit&_nocache=[\w-]+$/,
     );
     expect(mockClient.updatePost).toHaveBeenCalled();
     expect(mockClient.updatePage).not.toHaveBeenCalled();

@@ -86,7 +86,32 @@ describe("SEOWordPressClient", () => {
       await client.initializeSEO();
 
       expect(client.detectedPlugin).toBe("yoast");
-      expect(mockWordPressClient.get).toHaveBeenCalledWith("/wp/v2/plugins");
+      expect(mockWordPressClient.get).toHaveBeenCalledWith("plugins");
+    });
+
+    it("requests the plugins route once under /wp-json/wp/v2", async () => {
+      const fetchMock = vi.fn(
+        async () =>
+          new globalThis.Response(JSON.stringify([{ plugin: "wp-seopress/seopress", status: "active" }]), {
+            status: 200,
+            headers: { "content-type": "application/json" },
+          }),
+      );
+      vi.stubGlobal("fetch", fetchMock);
+      try {
+        const realClient = new SEOWordPressClient({
+          baseUrl: "https://test.example.com",
+          auth: { method: "app-password", username: "testuser", appPassword: "test password" },
+        });
+        await realClient.initializeSEO();
+
+        expect(fetchMock.mock.calls.map(([url]) => String(url))).toEqual([
+          "https://test.example.com/wp-json/wp/v2/plugins",
+        ]);
+        expect(realClient.detectedPlugin).toBe("seopress");
+      } finally {
+        vi.unstubAllGlobals();
+      }
     });
 
     it("should detect RankMath SEO plugin", async () => {

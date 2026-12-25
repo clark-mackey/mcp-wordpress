@@ -3,6 +3,7 @@
  * redirection/v1) rather than core /wp/v2.
  */
 
+import { randomUUID } from "node:crypto";
 import { WordPressClient } from "@/client/api.js";
 
 /** Absolute URL of a plugin REST route; relative endpoints are prefixed with /wp-json/wp/v2. */
@@ -37,9 +38,13 @@ export function assertNotPageCached(headers: Record<string, string> | undefined,
   }
 }
 
-/** GET without the client cache, so a read-back after a write shows what WordPress stored. */
+/**
+ * GET without the client cache, so a read-back after a write shows what WordPress stored. The unique
+ * query value gives page caches that ignore the NO_CACHE headers a URL they have not stored.
+ */
 export async function readFresh<T>(client: WordPressClient, url: string, label: string): Promise<T> {
-  const response = await client.requestWithMetadata<T>("GET", url, null, NO_CACHE);
+  const freshUrl = `${url}${url.includes("?") ? "&" : "?"}_nocache=${randomUUID()}`;
+  const response = await client.requestWithMetadata<T>("GET", freshUrl, null, NO_CACHE);
   assertNotPageCached(response.headers, label);
   return response.data;
 }

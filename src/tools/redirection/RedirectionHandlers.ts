@@ -16,6 +16,7 @@
 import { WordPressClient } from "@/client/api.js";
 import { WordPressAPIError } from "@/types/client.js";
 import { preserveToolError } from "@/utils/error.js";
+import { decodeHtmlEntities } from "@/utils/htmlText.js";
 import { getUserAgent } from "@/utils/version.js";
 import { parseId } from "../params.js";
 import { pageCacheHit, pluginRestUrl, readFresh } from "../pluginRest.js";
@@ -271,12 +272,15 @@ async function checkConflicts(client: WordPressClient, wanted: Wanted, selfId?: 
 
 /** Fields the read-back differs in from what was requested. */
 function mismatches(item: Redirect, wanted: Wanted): string[] {
+  // Some sites store titles entity-encoded ("a -&gt; b" for "a -> b").
+  const storedTitle = item.title ?? "";
+  const sameTitle = decodeHtmlEntities(storedTitle) === decodeHtmlEntities(wanted.title);
   const checks: Array<[string, unknown, unknown]> = [
     ["source", item.url === decoded(wanted.url) ? wanted.url : item.url, wanted.url],
     ["target", targetOf(item), wanted.target],
     ["code", Number(item.action_code), wanted.code],
     ["group", Number(item.group_id), wanted.group_id],
-    ["title", item.title ?? "", wanted.title],
+    ["title", sameTitle ? wanted.title : storedTitle, wanted.title],
     ["regex", Boolean(item.regex), wanted.regex],
     ["match", item.match_type, "url"],
     ["action", item.action_type, "url"],
@@ -303,7 +307,7 @@ function throwRedirectionError(prefix: string, error: unknown): never {
   if (error instanceof WordPressAPIError && error.statusCode === 404) {
     throw new Error(`${prefix}: the Redirection REST route was not found. Is the Redirection plugin active?`);
   }
-  if (error instanceof WordPressAPIError && (error.statusCode === 401 || error.statusCode === 403)) {
+  if (error instanceof WordPressAPIError && error.statusCode === 403) {
     throw new Error(
       `${prefix}: not permitted (${error.message}). Redirection's API needs the capability set by its ` +
         "redirection_role filter (manage_options by default), and a site access policy may block this route.",

@@ -208,7 +208,8 @@ export class SEOWordPressClient extends WordPressClient {
   private async detectSEOPlugins(): Promise<void> {
     try {
       // Get list of installed plugins
-      const plugins = await this.get("/wp/v2/plugins");
+      // Relative endpoints are already prefixed with /wp-json/wp/v2.
+      const plugins = await this.get("plugins");
 
       if (!Array.isArray(plugins)) {
         this.logger.debug("Could not retrieve plugins list");

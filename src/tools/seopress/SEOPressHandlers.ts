@@ -160,7 +160,7 @@ function throwSEOPressError(prefix: string, error: unknown): never {
       `${prefix}: the SEOPress REST route was not found. Is SEOPress active, and recent enough for this feature?`,
     );
   }
-  if (error instanceof WordPressAPIError && (error.statusCode === 401 || error.statusCode === 403)) {
+  if (error instanceof WordPressAPIError && error.statusCode === 403) {
     throw new Error(
       `${prefix}: not permitted (${error.message}). The item may not exist, the account may not be able to edit ` +
         `it, SEOPress settings may block this account's role, or a site access policy may block this route.`,

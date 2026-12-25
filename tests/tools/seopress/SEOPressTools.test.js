@@ -120,7 +120,7 @@ function fakeSEOPress() {
     requestWithMetadata: vi.fn(async (method, url) => {
       if (url.startsWith(API)) {
         const headers = state.cachedReads ? { "x-litespeed-cache": "hit" } : {};
-        return { data: get(url.slice(API.length)), status: 200, headers };
+        return { data: get(url.slice(API.length).split("?")[0]), status: 200, headers };
       }
       // Relative /wp/v2 listing: "<base>?status=...&page=N..."
       const [base, query] = url.split("?");
@@ -233,9 +233,20 @@ describe("SEOPressTools", () => {
     it("asks the page cache not to answer reads", async () => {
       await run("wp_seopress_get_post_seo", { id: 42 });
 
-      expect(client.requestWithMetadata).toHaveBeenCalledWith("GET", `${API}posts/42/title-description-metas`, null, {
-        headers: { "Cache-Control": "no-cache", Pragma: "no-cache" },
-      });
+      expect(client.requestWithMetadata).toHaveBeenCalledWith(
+        "GET",
+        expect.stringContaining(`${API}posts/42/title-description-metas?_nocache=`),
+        null,
+        { headers: { "Cache-Control": "no-cache", Pragma: "no-cache" } },
+      );
+    });
+
+    it("reports a refused login as such, not as a role problem", async () => {
+      client.requestWithMetadata.mockRejectedValue(new WordPressAPIError("Invalid application password", 401));
+      const error = await run("wp_seopress_get_settings", { section: "titles" }).catch((caught) => caught);
+      expect(error).toBeInstanceOf(WordPressAPIError);
+      expect(error.statusCode).toBe(401);
+      expect(error.message).toBe("Failed to get SEOPress titles settings: Invalid application password");
     });
 
     it("explains a permission denial", async () => {
@@ -244,6 +255,19 @@ describe("SEOPressTools", () => {
   });
 
   describe("wp_seopress_update_title_description", () => {
+    it("verifies the write behind a page cache that stores responses by URL", async () => {
+      const cache = new Map();
+      const origin = client.requestWithMetadata.getMockImplementation();
+      client.requestWithMetadata.mockImplementation(async (method, url, ...rest) => {
+        if (cache.has(url)) return { ...cache.get(url), headers: { "x-litespeed-cache": "hit" } };
+        const response = await origin(method, url, ...rest);
+        cache.set(url, response);
+        return response;
+      });
+
+      await expect(run("wp_seopress_update_title_description", { id: 42, title: "New" })).resolves.toContain("New");
+    });
+
     it("refuses to verify against a page-cached response", async () => {
       state.cachedReads = true;
 
