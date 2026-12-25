@@ -9,6 +9,17 @@ import type {
   WordPressApplicationPassword,
   WordPressSearchResult,
 } from "@/types/wordpress.js";
+import { WordPressAPIError } from "@/types/client.js";
+
+export function validateApplicationPasswordUuid(uuid: string): void {
+  if (typeof uuid !== "string" || !/^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(uuid)) {
+    throw new WordPressAPIError(
+      "uuid must be the 36-character UUID of one application password (see wp_get_application_passwords).",
+      400,
+      "INVALID_PARAMETER",
+    );
+  }
+}
 
 /**
  * Interface for the base client methods needed by site operations
@@ -71,6 +82,7 @@ export class SiteOperations {
    * Delete an application password
    */
   async deleteApplicationPassword(userId: number | "me", uuid: string): Promise<{ deleted: boolean }> {
+    validateApplicationPasswordUuid(uuid);
     return this.client.delete(`users/${userId}/application-passwords/${uuid}`);
   }
 

@@ -42,6 +42,11 @@ describe("ConnectionTester", () => {
     vi.resetModules();
   });
 
+  it("treats a false ping as unhealthy", async () => {
+    mockClient1.ping.mockResolvedValue(false);
+    expect(await ConnectionTester.healthCheck(mockClient1)).toBe(false);
+  });
+
   describe("testClientConnections", () => {
     it("should test connections to all clients successfully", async () => {
       mockClient1.ping.mockResolvedValue(true);

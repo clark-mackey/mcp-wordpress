@@ -15,7 +15,8 @@ Owns `src/cache/`. Consumed by `src/client/AGENTS.md` (`CachedWordPressClient`).
   Cache keys are always `siteId:endpoint[:paramHash]`, enabling per-site invalidation via prefix match (`clearSite`).
 - `HttpCacheWrapper.ts` — HTTP-semantics layer on top of `CacheManager` (constructor injection): ETag/Last-Modified
   conditional revalidation, Cache-Control generation; only caches GET requests, and never string data (a non-JSON page
-  served with status 200).
+  served with status 200). An invalidation during a read prevents that response from repopulating the cache, including
+  a conditional 304 response.
 - `CacheInvalidation.ts` — event-based invalidation (create/update/delete) with a rule registry and queue; depends on
   `HttpCacheWrapper`, not `CacheManager` directly. Also exports `WordPressCachePatterns` and `CacheWarmer`.
   **`trigger()`/`invalidateResource()` resolve only once the queued event has actually been processed** (no

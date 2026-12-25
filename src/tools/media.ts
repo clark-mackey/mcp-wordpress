@@ -112,7 +112,7 @@ export class MediaTools {
           properties: {
             file_path: {
               type: "string",
-              description: "The local, absolute path to the file to upload.",
+              description: "The local, absolute path to the file to upload. MCP_UPLOAD_BASE_DIR must be configured.",
             },
             title: {
               type: "string",

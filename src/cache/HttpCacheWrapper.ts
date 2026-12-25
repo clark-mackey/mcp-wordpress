@@ -37,6 +37,7 @@ export interface RequestOptions {
  */
 export class HttpCacheWrapper {
   private logger = LoggerFactory.cache();
+  private invalidationGeneration = 0;
 
   constructor(
     private cacheManager: CacheManager,
@@ -66,6 +67,7 @@ export class HttpCacheWrapper {
     }
 
     const cacheKey = this.generateCacheKey(options);
+    const generation = this.invalidationGeneration;
 
     // Non-destructive freshness check: get() would evict an expired entry
     // as a side effect, destroying the very ETag/Last-Modified this method
@@ -105,7 +107,9 @@ export class HttpCacheWrapper {
           const cachedValue = entry.value as CachedResponse;
           const endpoint = this.extractEndpointFromKey(cacheKey);
           const ttl = cacheOptions?.ttl || this.getDefaultTTL(endpoint);
-          this.cacheManager.set(cacheKey, cachedValue, ttl, entry.etag, entry.lastModified);
+          if (generation === this.invalidationGeneration) {
+            this.cacheManager.set(cacheKey, cachedValue, ttl, entry.etag, entry.lastModified);
+          }
 
           return {
             data: cachedValue.data as T,
@@ -115,7 +119,8 @@ export class HttpCacheWrapper {
           };
         }
 
-        // Content changed - update cache with the fresh response
+        // Content changed - update cache only if no invalidation happened during the read.
+        if (generation !== this.invalidationGeneration) return response;
         return await this.cacheAndReturn(
           response as { data: T; status: number; headers: Record<string, string> },
           cacheKey,
@@ -132,6 +137,7 @@ export class HttpCacheWrapper {
 
     // No usable cache entry: execute a fresh request.
     const response = await requestFn();
+    if (generation !== this.invalidationGeneration) return response;
     return await this.cacheAndReturn(response, cacheKey, cacheOptions);
   }
 
@@ -139,6 +145,7 @@ export class HttpCacheWrapper {
    * Invalidate cache for specific endpoint
    */
   invalidate(endpoint: string, params?: Record<string, unknown>): void {
+    this.invalidationGeneration++;
     const cacheKey = this.cacheManager.generateKey(this.siteId, endpoint, params);
     this.cacheManager.delete(cacheKey);
   }
@@ -147,6 +154,7 @@ export class HttpCacheWrapper {
    * Invalidate cache entries matching pattern
    */
   invalidatePattern(pattern: string): number {
+    this.invalidationGeneration++;
     const regex = new RegExp(`${this.siteId}:${pattern}`);
     return this.cacheManager.clearPattern(regex);
   }
@@ -155,6 +163,7 @@ export class HttpCacheWrapper {
    * Invalidate all cache for this site
    */
   invalidateAll(): number {
+    this.invalidationGeneration++;
     return this.cacheManager.clearSite(this.siteId);
   }
 

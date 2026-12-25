@@ -24,7 +24,8 @@ same narrow-interface pattern. `src/client/managers/` (a parallel, unwired clien
 `.env`/`mcp-wordpress.config.json` (`ConfigurationSchema`'s `AuthMethodSchema`) — plus Cookie, which is implemented
 (`api.ts:433`, `473`, `561`) but intentionally excluded from `AuthMethodSchema` and only constructible programmatically
 (`{ method: "cookie", nonce }`), not via config. `authenticateWithBasic` (`api.ts:492`, covers both App Passwords and
-Basic), `authenticateWithJWT` (`api.ts:519`, POSTs to `${baseUrl}/wp-json/jwt-auth/v1/token`), API Key header
+Basic), `authenticateWithJWT` (`api.ts:519`, POSTs to `${baseUrl}/wp-json/jwt-auth/v1/token` with a timeout; normal
+requests authenticate before sending unless a JWT token was supplied), API Key header
 (`api.ts:427-431`, `X-API-Key`, no handshake).
 
 **URL validation (SSRF/HTTPS)**: `validateAndSanitizeUrl` (constructor + any `request()` call whose endpoint has an

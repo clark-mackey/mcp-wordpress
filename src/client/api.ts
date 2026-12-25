@@ -210,6 +210,8 @@ export class WordPressClient implements IWordPressClient {
       this.auth = this.getAuthFromEnv();
     }
 
+    if (this.auth.method === "jwt" && this.auth.token) this.jwtToken = this.auth.token;
+
     // Rate limiting
     this.requestInterval = 60000 / cfg.security.rateLimit;
 
@@ -258,7 +260,7 @@ export class WordPressClient implements IWordPressClient {
   setAuthConfig(auth: AuthConfig): void {
     this.auth = auth;
     this.authenticated = false;
-    this.jwtToken = null;
+    this.jwtToken = auth.method === "jwt" ? auth.token || null : null;
   }
 
   get stats(): ClientStats {
@@ -542,6 +544,7 @@ export class WordPressClient implements IWordPressClient {
         method: "POST",
         // A 307/308 would resend the username and password to the redirect target.
         redirect: "error",
+        signal: AbortSignal.timeout(this.timeout),
         headers: {
           "Content-Type": "application/json",
         },
@@ -556,6 +559,7 @@ export class WordPressClient implements IWordPressClient {
       }
 
       const data = (await response.json()) as { token: string };
+      if (typeof data.token !== "string" || !data.token) throw new Error("JWT response did not contain a token");
       this.jwtToken = data.token;
       this.authenticated = true;
       log.debug("JWT authentication successful");
@@ -642,6 +646,9 @@ export class WordPressClient implements IWordPressClient {
       ...(customHeaders || {}),
     };
 
+    if (this.auth.method === "jwt" && !this.jwtToken) {
+      await this.authenticateWithJWT();
+    }
     this.addAuthHeaders(baseHeaders);
     // fetch strips Authorization on a cross-origin redirect but forwards custom headers, so any
     // credential carried in a custom header (fallback auth, API key, nonce) would reach the
@@ -732,7 +739,7 @@ export class WordPressClient implements IWordPressClient {
         lastError = this.normalizeRequestError(_error, requestTimeout);
         log.debug(`Request failed (attempt ${attempt + 1}): ${lastError.message}`);
 
-        const shouldRetry = this.shouldRetryError(lastError) && attempt < maxAttempts - 1;
+        const shouldRetry = this.shouldRetryError(lastError, method === "GET") && attempt < maxAttempts - 1;
         if (!shouldRetry) {
           break;
         }
@@ -843,7 +850,7 @@ export class WordPressClient implements IWordPressClient {
     return new Error(typeof error === "string" ? error : "Unknown error");
   }
 
-  private shouldRetryError(error: Error): boolean {
+  private shouldRetryError(error: Error, allowCause: boolean): boolean {
     if (error instanceof WordPressAPIError && error.statusCode !== undefined) {
       // Only retry server-side (5xx) errors; all 4xx are client errors that won't resolve on retry
       return error.statusCode >= 500;
@@ -852,7 +859,8 @@ export class WordPressClient implements IWordPressClient {
     // normalized form of both ECONNRESET and "socket hang up" from normalizeRequestError
     const retryablePatterns = ["ECONNRESET", "ETIMEDOUT", "ENOTFOUND", "EAI_AGAIN", "Network connection lost"];
     const message = String(error.message ?? "");
-    return retryablePatterns.some((pattern) => message.includes(pattern));
+    const causeCode = (error.cause as { code?: unknown } | undefined)?.code;
+    return retryablePatterns.some((pattern) => message.includes(pattern) || (allowCause && causeCode === pattern));
   }
 
   private isRetryableBody(data: unknown): boolean {
@@ -988,6 +996,12 @@ export class WordPressClient implements IWordPressClient {
         // Cancel body stream to return the connection to the pool without buffering
         await fallbackResponse.body?.cancel().catch(() => {});
         log.debug(`Fallback also failed with status ${fallbackResponse.status}`);
+        if (fetchOptions.method !== "GET" && fallbackResponse.status >= 500) {
+          throw new WordPressAPIError(
+            `Fallback request failed with HTTP ${fallbackResponse.status}; the write may have been applied, check before retrying.`,
+            fallbackResponse.status,
+          );
+        }
         return undefined;
       }
 
