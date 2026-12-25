@@ -1,12 +1,16 @@
 name: PR Labeler
+
+# Uses pull_request because GitHub blocks pull_request_target by default in public repositories. Pull requests from
+# forks get a read-only token that cannot add labels, so the job is skipped for them.
 on:
-  pull_request_target:
+  pull_request:
     types: [opened, synchronize, reopened]
 permissions:
   contents: read
   pull-requests: write
 jobs:
   label:
+    if: github.event.pull_request.head.repo.full_name == github.repository
     runs-on: ubuntu-latest
     steps:
       - name: Checkout
