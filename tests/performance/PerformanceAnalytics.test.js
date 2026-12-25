@@ -32,6 +32,8 @@ describe("PerformanceAnalytics", () => {
         requestsPerSecond: 10,
       },
       cache: {
+        hits: 80,
+        misses: 20,
         hitRate: 0.8,
         missRate: 0.2,
         size: 1000,
@@ -59,6 +61,17 @@ describe("PerformanceAnalytics", () => {
     mockMetricsCollector.collectCurrentMetrics.mockReturnValue(mockMetrics);
 
     analytics = new PerformanceAnalytics(mockMetricsCollector);
+  });
+
+  it("does not diagnose an unused cache and retains low-effort memory advice", () => {
+    mockMetrics.cache = { ...mockMetrics.cache, hits: 0, misses: 0, hitRate: 0 };
+    mockMetrics.system.memoryUsage = 92;
+    const plan = analytics.generateOptimizationPlan();
+    expect(plan.quickWins.map((i) => i.id)).toContain("memory-usage-1");
+    expect([...plan.quickWins, ...plan.mediumTerm, ...plan.longTerm].map((i) => i.id)).not.toContain("cache-optimization-1");
+    expect(plan.estimatedROI.performanceGain).toBe(20);
+    mockMetrics.requests.failed = 50;
+    expect(analytics.generateOptimizationPlan().mediumTerm.map((i) => i.id)).toContain("error-rate-1");
   });
 
   describe("constructor", () => {

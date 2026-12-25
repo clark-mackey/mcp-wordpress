@@ -642,9 +642,12 @@ describe("Operations Modules", () => {
       it("should delete an application password", async () => {
         mockClient.delete.mockResolvedValue({ deleted: true });
 
-        const result = await siteOps.deleteApplicationPassword("me", "uuid-123");
+        const result = await siteOps.deleteApplicationPassword("me", "12345678-1234-1234-1234-123456789abc");
 
-        expect(mockClient.delete).toHaveBeenCalledWith("users/me/application-passwords/uuid-123");
+        expect(mockClient.delete).toHaveBeenCalledWith("users/me/application-passwords/12345678-1234-1234-1234-123456789abc");
+        await expect(siteOps.deleteApplicationPassword("me", "")).rejects.toThrow(/uuid/);
+        await expect(siteOps.deleteApplicationPassword("me", "not-a-uuid")).rejects.toThrow(/uuid/);
+        expect(mockClient.delete).toHaveBeenCalledTimes(1);
         expect(result.deleted).toBe(true);
       });
     });

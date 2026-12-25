@@ -207,7 +207,7 @@ export class PerformanceAnalytics {
     const trends = this.analyzeTrends();
 
     // Cache optimization insights
-    if (currentMetrics.cache.hitRate < 0.8) {
+    if (hasCacheActivity(currentMetrics.cache) && currentMetrics.cache.hitRate < 0.8) {
       insights.push({
         id: "cache-optimization-1",
         category: "optimization",
@@ -239,6 +239,21 @@ export class PerformanceAnalytics {
         estimatedImprovement: "50-70% reduction in response times",
         implementationEffort: "medium",
         relatedMetrics: ["responseTime", "cacheHitRate"],
+      });
+    }
+
+    if (currentMetrics.requests.total > 0 && currentMetrics.requests.failed / currentMetrics.requests.total > 0.05) {
+      insights.push({
+        id: "error-rate-1",
+        category: "optimization",
+        priority: "high",
+        title: "Investigate Failed Requests",
+        description: `${((currentMetrics.requests.failed / currentMetrics.requests.total) * 100).toFixed(1)}% of requests failed.`,
+        impact: "reliability",
+        recommendation: "Inspect recent failures and address their causes.",
+        estimatedImprovement: "Improved request reliability",
+        implementationEffort: "medium",
+        relatedMetrics: ["errorRate"],
       });
     }
 
@@ -319,15 +334,17 @@ export class PerformanceAnalytics {
       ),
     );
 
-    // Cache hit rate benchmark
-    comparisons.push(
-      this.createBenchmarkComparison(
-        "Cache Hit Rate",
-        currentMetrics.cache.hitRate * 100,
-        Object.fromEntries(Object.entries(this.benchmarks.cacheHitRate).map(([k, v]) => [k, v * 100])),
-        true, // higher is better
-      ),
-    );
+    // A cache with no lookups has no hit rate to benchmark.
+    if (hasCacheActivity(currentMetrics.cache)) {
+      comparisons.push(
+        this.createBenchmarkComparison(
+          "Cache Hit Rate",
+          currentMetrics.cache.hitRate * 100,
+          Object.fromEntries(Object.entries(this.benchmarks.cacheHitRate).map(([k, v]) => [k, v * 100])),
+          true,
+        ),
+      );
+    }
 
     // Error rate benchmark
     const errorRate =
@@ -425,9 +442,7 @@ export class PerformanceAnalytics {
   } {
     const insights = this.generateInsights();
 
-    const quickWins = insights.filter(
-      (i) => i.implementationEffort === "low" && ["high", "critical"].includes(i.priority),
-    );
+    const quickWins = insights.filter((i) => i.implementationEffort === "low");
 
     const mediumTerm = insights.filter((i) => i.implementationEffort === "medium");
 
@@ -437,7 +452,7 @@ export class PerformanceAnalytics {
     const currentMetrics = this.collector.collectCurrentMetrics();
     let estimatedGain = 0;
 
-    if (currentMetrics.cache.hitRate < 0.8) estimatedGain += 30;
+    if (hasCacheActivity(currentMetrics.cache) && currentMetrics.cache.hitRate < 0.8) estimatedGain += 30;
     if (currentMetrics.requests.averageResponseTime > 1000) estimatedGain += 40;
     if (currentMetrics.system.memoryUsage > 80) estimatedGain += 20;
 
@@ -811,9 +826,11 @@ export class PerformanceAnalytics {
     else if (errorRate > 0.01) score -= 5;
 
     // Cache performance (25% weight)
-    if (metrics.cache.hitRate < 0.5) score -= 25;
-    else if (metrics.cache.hitRate < 0.7) score -= 15;
-    else if (metrics.cache.hitRate < 0.85) score -= 5;
+    if (hasCacheActivity(metrics.cache)) {
+      if (metrics.cache.hitRate < 0.5) score -= 25;
+      else if (metrics.cache.hitRate < 0.7) score -= 15;
+      else if (metrics.cache.hitRate < 0.85) score -= 5;
+    }
 
     // System resources (20% weight)
     if (metrics.system.memoryUsage > 90) score -= 20;

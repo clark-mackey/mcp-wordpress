@@ -358,6 +358,13 @@ describe("PerformanceHelpers", () => {
       expect(result).toHaveProperty("requestVolume");
     });
 
+    it("marks an idle cache history point as unavailable", () => {
+      const point = createMockMetrics();
+      point.cache = { ...point.cache, hits: 0, misses: 0, hitRate: 0 };
+      const result = processHistoricalDataForChart([point], ["cacheHitRate"]);
+      expect(result.cacheHitRate[0].value).toBeNull();
+    });
+
     it("should process only requested metrics", () => {
       const data = [createMockMetrics()];
       const result = processHistoricalDataForChart(data, ["responseTime", "cacheHitRate"]);
@@ -690,8 +697,8 @@ describe("PerformanceHelpers", () => {
       expect(calculateEstimatedImpact(recommendations)).toBe("Minor Performance Optimizations");
     });
 
-    it("should detect already optimized when no recommendations", () => {
-      expect(calculateEstimatedImpact([])).toBe("System Already Optimized");
+    it("does not claim optimization when no recommendations match", () => {
+      expect(calculateEstimatedImpact([])).toBe("No matching recommendations");
     });
   });
 

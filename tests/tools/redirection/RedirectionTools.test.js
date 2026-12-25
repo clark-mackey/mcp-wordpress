@@ -340,6 +340,13 @@ describe("RedirectionTools", () => {
         expect(client.post).not.toHaveBeenCalled();
       });
 
+      it("rejects a duplicate whose stored source is still percent encoded", async () => {
+        state.items.push(redirect({ id: 42, url: "/docs/a%2Fb/", action_data: { url: "/z/" } }));
+        await expect(run("wp_redirection_create_redirect", { source: "/docs/a%252Fb/", target: "/y/" }))
+          .rejects.toThrow(/Redirect 42 already handles this source/);
+        expect(client.post).not.toHaveBeenCalled();
+      });
+
       it("recognizes a source that is still percent-encoded once stored", async () => {
         addBeforeSaving({ url: "/unrelated/" });
         await expect(
