@@ -184,7 +184,9 @@ export const updatePostTool: MCPTool = {
       },
       content: {
         type: "string",
-        description: "The new content for the post, in HTML format.",
+        description:
+          "The new content for the post, in HTML format. Scripts already in the post must be sent back unchanged.",
+        checkedByHandler: true,
       },
       status: {
         type: "string",

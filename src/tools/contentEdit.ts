@@ -1,11 +1,9 @@
 import { WordPressClient } from "@/client/api.js";
 import { WordPressAPIError } from "@/types/client.js";
 import type { MCPToolSchema } from "@/types/mcp.js";
-import type { WordPressPost } from "@/types/wordpress.js";
 import { preserveToolError } from "@/utils/error.js";
-import { isUnsafeWordPressContent } from "@/security/InputValidator.js";
+import { assertSafeUpdate, readStored } from "./contentGuard.js";
 import { toolParams } from "./params.js";
-import { pluginRestUrl, readFresh } from "./pluginRest.js";
 
 interface ContentEdit {
   old_string?: string;
@@ -32,7 +30,7 @@ export class ContentEditTools {
           "Changes part of a page or post body by exact text replacement, without sending the whole body. " +
           "Each old_string must match the raw content (Gutenberg block markup included) exactly once, unless replace_all is set; " +
           "find it with wp_get_page / wp_get_post `find`. All edits apply in order and are saved together as one revision, " +
-          "or none are saved if any fails. Changes post_content only: builders that keep layout in post meta (such as Elementor) are not touched.",
+          "or none are saved if any fails. Existing scripts and embeds stay as they are and cannot be edited. Changes post_content only: builders that keep layout in post meta (such as Elementor) are not touched.",
         inputSchema: {
           type: "object",
           properties: {
@@ -78,12 +76,7 @@ export class ContentEditTools {
       }
 
       // Bypass the client cache: the whole body is written back, so a stale cached copy would undo newer edits.
-      const collection = post_type === "page" ? "pages" : "posts";
-      const item = await readFresh<WordPressPost>(
-        client,
-        pluginRestUrl(client, "wp/v2", `${collection}/${id}?context=edit`),
-        `${collection}/${id}`,
-      );
+      const item = await readStored(client, post_type, id);
       if (item.content?.raw === undefined) {
         throw new WordPressAPIError(
           `${label} ${id} came back without raw content. The account needs edit permission on it.`,
@@ -131,14 +124,7 @@ export class ContentEditTools {
         applied.push(`- ${where}: ${matches} replacement${matches === 1 ? "" : "s"}`);
       });
 
-      // Same check wp_update_page / wp_update_post apply, on the full body that will be saved.
-      if (isUnsafeWordPressContent(content)) {
-        throw new WordPressAPIError(
-          "Unsafe content (script tag, javascript: URL, or event handler). Do not remove existing scripts or embeds to get past this; ask the user to make the edit in WP admin.",
-          400,
-          "INVALID_PARAMETER",
-        );
-      }
+      await assertSafeUpdate(client, post_type, id, content, item);
 
       const updated =
         post_type === "page" ? await client.updatePage({ id, content }) : await client.updatePost({ id, content });

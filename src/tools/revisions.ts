@@ -3,7 +3,7 @@ import { WordPressAPIError } from "@/types/client.js";
 import type { MCPToolSchema } from "@/types/mcp.js";
 import type { UpdatePageRequest } from "@/types/wordpress.js";
 import { preserveToolError } from "@/utils/error.js";
-import { isUnsafeWordPressContent } from "@/security/InputValidator.js";
+import { assertSafeUpdate } from "./contentGuard.js";
 import { toolParams } from "./params.js";
 
 /**
@@ -71,14 +71,8 @@ export class RevisionTools {
         );
       }
 
-      // Same check wp_update_page / wp_update_post apply to incoming content.
-      if (isUnsafeWordPressContent(revision.content.raw)) {
-        throw new WordPressAPIError(
-          "Revision contains unsafe content (script tag, javascript: URL, or event handler). Restore it from WP admin instead.",
-          400,
-          "INVALID_PARAMETER",
-        );
-      }
+      // The scripts of the live version must be the same in the revision, as for any other update.
+      await assertSafeUpdate(client, post_type, parent_id, revision.content.raw);
 
       // Only send fields the revision actually carries: pages without excerpt support return no excerpt.
       const update: UpdatePageRequest = { id: parent_id, content: revision.content.raw };

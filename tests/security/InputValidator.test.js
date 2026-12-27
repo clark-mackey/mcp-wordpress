@@ -9,6 +9,7 @@ import {
   SecurityValidationError,
   ToolSchemas,
   SecurityLimiter,
+  isSafeContentUpdate,
   isUnsafeWordPressContent,
 } from "@/security/InputValidator.js";
 
@@ -702,5 +703,77 @@ describe("SecurityLimiter", () => {
   it("cleanup runs without error", () => {
     SecurityLimiter.checkRateLimit("cleanup-test");
     expect(() => SecurityLimiter.cleanup()).not.toThrow();
+  });
+});
+
+describe("isSafeContentUpdate", () => {
+  const embed = '<script src="https://forms.test/a.js"></script><script>intake("x");</script>';
+  const ld = '<script type="application/ld+json">{"a":1}</script>';
+  const page = `<!-- wp:html --><div id="f"></div>${embed}<!-- /wp:html --><p>Old text</p>${ld}`;
+
+  it("allows other edits, and edits to JSON-LD, while the scripts stay the same", () => {
+    expect(isSafeContentUpdate(page, page)).toBe(true);
+    expect(isSafeContentUpdate(page, page.replace("Old text", "New text"))).toBe(true);
+    expect(isSafeContentUpdate(page, page.replace('"a":1', '"a":2'))).toBe(true);
+    expect(isSafeContentUpdate("<p>a</p>", "<p>b</p>")).toBe(true);
+  });
+
+  it("allows edits around ordinary markup before the script", () => {
+    const before = `<style>a > b{}</style><a title="1 > 0" href='#'>5 < 6</a><svg><path d="M0 0"/></svg><br/>${page}`;
+    expect(isSafeContentUpdate(before, before.replace("Old", "New"))).toBe(true);
+  });
+
+  it("refuses when a malformed script would swallow the new text", () => {
+    const opener = '<script a="></script><script>x()</script>';
+    expect(isSafeContentUpdate(opener, opener.replace("><script>x", '>">alert(1)//<script>x'))).toBe(false);
+    const closer = "<script>a()//</script\u00a0><script>b()</script>";
+    expect(isSafeContentUpdate(closer, closer.replace("><script>b", ">\nalert(1)//<script>b"))).toBe(false);
+  });
+
+  it("allows edits next to letters whose lowercase form is longer, and to empty comments", () => {
+    const before = `<p>\u0130stanbul</p><!---->${page}`;
+    expect(isSafeContentUpdate(before, before.replace("Old", "New"))).toBe(true);
+  });
+
+  it("stays fast on content full of broken or repeated tags", () => {
+    const start = Date.now();
+    for (const part of ["<script>", "<script", "<script>a()</script>", "<a title=", "<style>", "<!--"]) {
+      const big = part.repeat(Math.ceil(500_000 / part.length)) + "<script>a()</script>";
+      isSafeContentUpdate(big, big + "x");
+    }
+    expect(Date.now() - start).toBeLessThan(5000);
+  });
+
+  it.each([
+    ["adds a script", (p) => p + "<script>alert(1)</script>"],
+    ["repeats a script", (p) => p + '<script>intake("x");</script>'],
+    ["changes a script", (p) => p.replace('intake("x")', 'intake("y")')],
+    ["changes a script address", (p) => p.replace("forms.test", "evil.test")],
+    ["removes one script", (p) => p.replace('<script>intake("x");</script>', "")],
+    ["reorders scripts", (p) => p.replace(embed, embed.replace(/(<script src.*?<\/script>)(.*)/, "$2$1"))],
+    ["adds an event handler", (p) => p.replace("<p>", '<p onclick="x()">')],
+    ["adds a javascript: link", (p) => p.replace("Old text", '<a href="javascript:x()">y</a>')],
+    ["adds an unclosed script", (p) => p + "<script>alert(1)"],
+    ["hides a script in a comment", (p) => p.replace(embed, `<!-- ${embed} -->`)],
+    ["adds a <base>", (p) => '<base href="https://evil.test/">' + p],
+    ["puts a script inside a JSON block's broken tag", (p) => p.replace("<div", `<a title="${ld}<div`)],
+    ["adds an unclosed plaintext", (p) => "<plaintext></plaintext>" + p],
+    ["adds a textarea with a false end", (p) => "<textarea></textareax>" + p + "</textarea>"],
+    ["hides a comment in an odd attribute", (p) => p.replace(embed, `<a ="><!-- ">${embed} -->`)],
+    ["builds a tag around a script", (p) => p.replace(embed, `<scr${embed}ipt>alert(1)</scr${embed}ipt>`)],
+  ])("refuses an edit that %s", (_name, edit) => {
+    expect(isSafeContentUpdate(page, edit(page))).toBe(false);
+  });
+
+  it.each([
+    ["a comment", "<!-- ", " -->"],
+    ["a textarea", "<textarea>", "</textarea>"],
+    ["a template", "<template>", "</template>"],
+    ["an attribute", '<div title="', '"></div>'],
+    ["an attribute after a >", '<div title="a > b', '"></div>'],
+    ["an svg", "<svg>", "</svg>"],
+    ["a broken tag", "</<", ""],
+  ])("refuses to bring a script to life that was inside %s", (_name, open, close) => {
+    expect(isSafeContentUpdate(`${open}<script>x()</script>${close}`, "<script>x()</script>")).toBe(false);
   });
 });

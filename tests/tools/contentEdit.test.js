@@ -100,6 +100,36 @@ describe("ContentEditTools", () => {
     expect(mockClient.updatePage).not.toHaveBeenCalled();
   });
 
+  describe("on a page with an embedded script", () => {
+    const embed = '<!-- wp:html --><script src="https://forms.test/a.js"></script><!-- /wp:html -->';
+    const stored = (links) => ({ data: { id: 5, content: { raw: embed + raw }, _links: links }, headers: {} });
+    const edit = (old_string, new_string) => ({ id: 5, edits: [{ old_string, new_string }] });
+
+    it("saves a text edit and keeps the script", async () => {
+      mockClient.requestWithMetadata.mockResolvedValue(stored({ "wp:action-unfiltered-html": [{}] }));
+      await tools.handleEditContent(mockClient, edit("Book a consult.", "Book today."));
+      expect(mockClient.updatePage.mock.calls[0][0].content).toBe(
+        embed + raw.replace("Book a consult.", "Book today."),
+      );
+    });
+
+    it("refuses an edit that changes the script", async () => {
+      mockClient.requestWithMetadata.mockResolvedValue(stored({ "wp:action-unfiltered-html": [{}] }));
+      await expect(tools.handleEditContent(mockClient, edit("forms.test", "evil.test"))).rejects.toThrow(
+        /Unsafe content/,
+      );
+      expect(mockClient.updatePage).not.toHaveBeenCalled();
+    });
+
+    it("refuses when WordPress would delete the script for this account", async () => {
+      mockClient.requestWithMetadata.mockResolvedValue(stored({ self: [{}] }));
+      await expect(tools.handleEditContent(mockClient, edit("Book a consult.", "Book today."))).rejects.toThrow(
+        /unfiltered_html/,
+      );
+      expect(mockClient.updatePage).not.toHaveBeenCalled();
+    });
+  });
+
   it("edits posts through the post endpoints", async () => {
     await tools.handleEditContent(mockClient, {
       post_type: "post",

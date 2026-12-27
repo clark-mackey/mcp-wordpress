@@ -107,10 +107,17 @@ any new text output. The SEO engines (`seo/`) still pass `title.rendered` throug
 implementation. `wp_edit_content` (`contentEdit.ts`) reads its baseline with `readFresh()` (never the client cache: the
 whole body is written back, so a stale copy would undo newer edits) and applies exact `old_string`/`new_string`
 replacements to the raw body: each must match once unless `replace_all`, every edit is checked before anything is
-written (all or nothing), the saved body passes the same `isUnsafeWordPressContent` check as `wp_update_page`
+written (all or nothing), the saved body passes the same `assertSafeUpdate()` check as `wp_update_page`
 (`old_string`/`new_string` are in `WORDPRESS_CONTENT_PARAM_NAMES`, so JSON-LD fragments are allowed), `new_string` is
 inserted literally (no `$` patterns), and a saved body that differs from what was sent is reported, not hidden. It edits
 `post_content` only.
+
+**Scripts already on a page** (`contentGuard.ts`): `assertSafeUpdate()` is the one check for content that replaces
+stored content (`wp_update_page`, `wp_update_post`, `wp_edit_content`, `wp_restore_revision`). Content that is safe by
+itself passes without a read. Otherwise its script blocks must equal the stored ones, byte for byte and in the same
+order (`isSafeContentUpdate()`), and the account needs `unfiltered_html`, because WordPress deletes scripts on save
+without it. The update tools mark `content` with `checkedByHandler`, so `ToolRegistry` leaves it to the handler: a tool
+with that mark MUST call `assertSafeUpdate()`. Creating content never allows a script.
 
 **Generic REST read** (`restRead.ts`): `wp_rest_get` is GET-only and limited to `/wp/v2` routes matching `[a-z0-9_-/]`;
 `users`, `settings`, `application-passwords`, `plugins`, `themes` and `comments` are refused (dedicated tools, account

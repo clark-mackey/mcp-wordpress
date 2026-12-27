@@ -457,6 +457,7 @@ export class ToolRegistry {
         if (propDef.minLength !== undefined) schema = schema.min(propDef.minLength);
         if (propDef.maxLength !== undefined) schema = schema.max(propDef.maxLength);
         if (propDef.pattern !== undefined) schema = schema.regex(new RegExp(propDef.pattern));
+        if (propDef.checkedByHandler) return schema;
 
         // Route WordPress content fields (post/page/comment body text — legitimately rich
         // HTML/Gutenberg markup) through the narrower content-specific check; every other
