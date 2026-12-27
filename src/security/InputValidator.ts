@@ -156,6 +156,132 @@ export function isUnsafeWordPressContent(value: string): boolean {
   );
 }
 
+// Each block costs a look back through the content before it.
+const MAX_SCRIPT_BLOCKS = 30;
+const JSON_SCRIPT_OPENER_PATTERN = /^<script\s+type\s*=\s*["']?application\/(?:ld\+)?json/i;
+// Elements whose content a browser reads as text up to the closing tag.
+const TEXT_ELEMENTS = "textarea|title|style|xmp|noscript|iframe|noembed|noframes|plaintext";
+// Elements in which a <script> does not run, or its text is read by other rules.
+const NESTED_ELEMENTS = "template|svg|math|select|frameset";
+const SPECIAL_TAG_PATTERN = new RegExp(`^<(/?)(?:(${TEXT_ELEMENTS})|(${NESTED_ELEMENTS}))[\\t\\n\\f\\r />]`);
+
+/** Lowercases ASCII only, as browsers do for tags, so every position stays the same. */
+const lowerAscii = (text: string): string => text.replace(/[A-Z]+/g, (letters) => letters.toLowerCase());
+
+/** Index just after the `>` that ends the tag opened at `start`, or -1. Reads attributes as browsers do. */
+function tagEnd(text: string, start: number): number {
+  const skip = (from: number, stop: RegExp): number => {
+    let i = from;
+    while (i < text.length && !stop.test(text[i])) i++;
+    return i;
+  };
+  let i = skip(start + 1, /[\t\n\f\r />]/);
+  while (i < text.length) {
+    i = skip(i, /[^\t\n\f\r /]/);
+    if (text[i] === ">") return i + 1;
+    i = skip(i + 1, /[\t\n\f\r />=]/); // the name; a leading `=` belongs to it
+    const equals = skip(i, /[^\t\n\f\r ]/);
+    if (text[equals] !== "=") continue;
+    i = skip(equals + 1, /[^\t\n\f\r ]/);
+    if (text[i] === '"' || text[i] === "'") {
+      i = text.indexOf(text[i], i + 1) + 1;
+      if (i === 0) return -1;
+    } else {
+      i = skip(i, /[\t\n\f\r >]/);
+    }
+  }
+  return -1;
+}
+
+/**
+ * True when a script placed right after `prefix` might not run as an ordinary script: the prefix ends inside a
+ * comment, a tag or an element listed above, or has markup too odd to be sure. Reads tags as browsers do.
+ */
+function endsInsideSpecialMarkup(prefix: string): boolean {
+  const text = lowerAscii(prefix);
+  const open: string[] = []; // NESTED_ELEMENTS not closed yet
+  for (let i = text.indexOf("<"); i !== -1; i = text.indexOf("<", i)) {
+    if (text.startsWith("<!--", i)) {
+      const close = text.indexOf("-->", i + 4);
+      // Browsers also end a comment at `<!-->`, `<!--->` and `--!>`.
+      const oddEnd = text.startsWith(">", i + 4) || text.startsWith("->", i + 4);
+      if (close === -1 || oddEnd || text.slice(i + 4, close).includes("--!>")) return true;
+      i = close + 3;
+    } else if (/[!?]/.test(text[i + 1] ?? "") || /^<\/[^a-z]/.test(text.slice(i, i + 3))) {
+      i = text.indexOf(">", i) + 1;
+      if (i === 0 || open.length > 0) return true; // inside an svg this may be CDATA
+    } else if (/[a-z/]/.test(text[i + 1] ?? "")) {
+      const end = tagEnd(text, i);
+      if (end === -1) return true;
+      const [, slash, textName, nestedName] = SPECIAL_TAG_PATTERN.exec(text.slice(i, i + 12)) ?? [];
+      i = end;
+      if (nestedName && !slash) open.push(nestedName);
+      if (nestedName && slash && open.pop() !== nestedName) return true;
+      if (!textName || slash) continue;
+      const closer = new RegExp(`</${textName}[\\t\\n\\f\\r />]`, "g");
+      closer.lastIndex = end;
+      i = textName === "plaintext" ? -1 : (closer.exec(text)?.index ?? -1); // plaintext never closes
+      // An svg has its own <title> and <style>, which can hold tags.
+      if (i === -1 || (open.length > 0 && text.slice(end, i).includes("<"))) return true;
+    } else {
+      i++;
+    }
+  }
+  return open.length > 0;
+}
+
+/**
+ * Splits content into its executable script blocks and the rest. Undefined when a `<script` is not a plain, complete
+ * block. Scans forward once: a regex would take quadratic time on content full of unclosed tags.
+ */
+function splitScripts(content: string): { scripts: string[]; rest: string } | undefined {
+  const lower = lowerAscii(content);
+  const scripts: string[] = [];
+  let rest = "";
+  let context = ""; // the rest, without JSON data: that is text, not tags
+  let end = 0;
+  let blocks = 0;
+  for (let start = lower.indexOf("<script"); start !== -1; start = lower.indexOf("<script", end)) {
+    const openerEnd = tagEnd(lower, start);
+    const closer = openerEnd === -1 ? -1 : lower.indexOf("</script", openerEnd);
+    const blockEnd = closer === -1 ? -1 : lower.indexOf(">", closer) + 1;
+    if (blockEnd < 1 || !/^<\/script[\t\n\f\r ]*>$/.test(lower.slice(closer, blockEnd))) return undefined;
+    const block = content.slice(start, blockEnd);
+    // JSON data stays in the rest, where isUnsafeWordPressContent judges it as it always does.
+    const isJson = JSON_SCRIPT_OPENER_PATTERN.test(block);
+    rest += content.slice(end, isJson ? blockEnd : start);
+    context += `${content.slice(end, start)} `;
+    end = blockEnd;
+    if (++blocks > MAX_SCRIPT_BLOCKS || endsInsideSpecialMarkup(context)) return undefined;
+    if (isJson) continue;
+    // A second <script in the block can move the place where a browser ends the element.
+    if (lower.indexOf("<script", start + 1) < closer && lower.indexOf("<script", start + 1) !== -1) return undefined;
+    scripts.push(block);
+    rest += " "; // so the text on either side cannot join into new markup
+  }
+  return { scripts, rest: rest + content.slice(end) };
+}
+
+/**
+ * True when `after` may replace `before`: either it is safe by itself, or its only unsafe parts are the
+ * script blocks `before` already has, byte for byte and in the same order. Nothing is added, changed or
+ * removed, so an embed someone placed on a page no longer blocks every other edit to it.
+ */
+export function isSafeContentUpdate(before: string, after: string): boolean {
+  if (!isUnsafeWordPressContent(after)) return true;
+  const old = splitScripts(before);
+  const next = splitScripts(after);
+  return (
+    old !== undefined &&
+    next !== undefined &&
+    old.scripts.length === next.scripts.length &&
+    old.scripts.every((script, i) => script === next.scripts[i]) &&
+    // A <base> tag would make a kept script with a relative address load from another site.
+    !/<base[\t\n\f\r />]/i.test(old.rest + next.rest) &&
+    !isUnsafeWordPressContent(next.rest)
+  );
+}
+
 /**
  * Security validation schemas
  */

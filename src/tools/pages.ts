@@ -4,6 +4,7 @@ import type { MCPToolSchema } from "@/types/mcp.js";
 import { CreatePageRequest, PostQueryParams as PageQueryParams, UpdatePageRequest } from "@/types/wordpress.js";
 import { isPermissionError, preserveToolError } from "@/utils/error.js";
 import { isUnsafeWordPressContent } from "@/security/InputValidator.js";
+import { assertSafeUpdate } from "./contentGuard.js";
 import { displayTitle, htmlToPlainText } from "@/utils/htmlText.js";
 import {
   CONTENT_VIEW_PROPERTIES,
@@ -145,7 +146,9 @@ export class PageTools {
             },
             content: {
               type: "string",
-              description: "The new content for the page, in HTML format.",
+              description:
+                "The new content for the page, in HTML format. Scripts already on the page must be sent back unchanged.",
+              checkedByHandler: true,
             },
             status: {
               type: "string",
@@ -288,12 +291,8 @@ export class PageTools {
   public async handleUpdatePage(client: WordPressClient, params: Record<string, unknown>): Promise<unknown> {
     const updateParams = toolParams<UpdatePageRequest & { id: number }>(params);
     try {
-      if (updateParams.content !== undefined && isUnsafeWordPressContent(updateParams.content)) {
-        throw new WordPressAPIError(
-          "Unsafe content (script tag, javascript: URL, or event handler). Do not remove existing scripts or embeds to get past this; ask the user to make the edit in WP admin.",
-          400,
-          "INVALID_PARAMETER",
-        );
+      if (updateParams.content !== undefined) {
+        await assertSafeUpdate(client, "page", updateParams.id, updateParams.content);
       }
       const page = await client.updatePage(updateParams);
       return `✅ Page ${page.id} updated successfully.`;

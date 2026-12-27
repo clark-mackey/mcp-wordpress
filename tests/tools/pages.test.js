@@ -11,6 +11,7 @@ describe("PageTools", () => {
 
     // Mock WordPress client with all needed methods
     mockClient = {
+      requestWithMetadata: vi.fn().mockResolvedValue({ data: { id: 1, content: { raw: "<p>Old</p>" } }, headers: {} }),
       request: vi.fn(),
       getPages: vi.fn(),
       getPage: vi.fn(),
@@ -537,6 +538,17 @@ describe("PageTools", () => {
       ).rejects.toThrow("Unsafe content");
 
       expect(mockClient.updatePage).not.toHaveBeenCalled();
+    });
+
+    it("saves an update that sends the script already stored back unchanged", async () => {
+      const embed = '<script src="https://forms.test/a.js"></script>';
+      mockClient.requestWithMetadata.mockResolvedValueOnce({
+        data: { id: 3, content: { raw: `${embed}<p>Old</p>` }, _links: { "wp:action-unfiltered-html": [{}] } },
+        headers: {},
+      });
+      mockClient.updatePage.mockResolvedValueOnce({ id: 3, title: { rendered: "T" } });
+      await pageTools.handleUpdatePage(mockClient, { id: 3, content: `${embed}<p>New</p>` });
+      expect(mockClient.updatePage.mock.calls[0][0].content).toBe(`${embed}<p>New</p>`);
     });
 
     it("preserves Gutenberg block markup unchanged on update instead of stripping it via an HTML allowlist", async () => {

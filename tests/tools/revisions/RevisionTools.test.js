@@ -20,6 +20,8 @@ describe("RevisionTools", () => {
     vi.clearAllMocks();
 
     mockClient = {
+      getSiteUrl: vi.fn().mockReturnValue("https://test-site.com"),
+      requestWithMetadata: vi.fn().mockResolvedValue({ data: { id: 1, content: { raw: "<p>Old</p>" } }, headers: {} }),
       getPageRevision: vi.fn(),
       getPostRevision: vi.fn(),
       updatePage: vi.fn().mockResolvedValue({ id: 2, status: "publish", link: "https://test-site.com/page" }),
@@ -93,9 +95,21 @@ describe("RevisionTools", () => {
     });
 
     await expect(revisionTools.handleRestoreRevision(mockClient, { parent_id: 2, revision_id: 20 })).rejects.toThrow(
-      "unsafe content",
+      "Unsafe content",
     );
     expect(mockClient.updatePage).not.toHaveBeenCalled();
+  });
+
+  it("restores a revision that holds the same script as the live page", async () => {
+    const embed = '<script src="https://forms.test/a.js"></script>';
+    mockClient.requestWithMetadata.mockResolvedValueOnce({
+      data: { id: 2, content: { raw: `${embed}<p>New</p>` }, _links: { "wp:action-unfiltered-html": [{}] } },
+      headers: {},
+    });
+    mockClient.getPageRevision.mockResolvedValueOnce({ ...pageRevision, content: { raw: `${embed}<p>Old</p>` } });
+
+    await revisionTools.handleRestoreRevision(mockClient, { parent_id: 2, revision_id: 20 });
+    expect(mockClient.updatePage.mock.calls[0][0].content).toBe(`${embed}<p>Old</p>`);
   });
 
   it("surfaces API errors such as a revision from a different page", async () => {

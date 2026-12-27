@@ -36,6 +36,7 @@ describe("PostTools", () => {
         siteUrl: "https://test.wordpress.com",
       },
       getSiteUrl: vi.fn().mockReturnValue("https://test.wordpress.com"),
+      requestWithMetadata: vi.fn().mockResolvedValue({ data: { id: 1, content: { raw: "<p>Old</p>" } }, headers: {} }),
       getPosts: vi.fn(),
       getPost: vi.fn(),
       createPost: vi.fn(),
@@ -545,6 +546,23 @@ describe("PostTools", () => {
       ).rejects.toThrow("Unsafe content");
 
       expect(mockClient.updatePost).not.toHaveBeenCalled();
+    });
+
+    it("saves an update that sends the script already stored back unchanged", async () => {
+      const embed = '<script src="https://forms.test/a.js"></script>';
+      mockClient.requestWithMetadata.mockResolvedValueOnce({
+        data: { id: 3, content: { raw: `${embed}<p>Old</p>` }, _links: { "wp:action-unfiltered-html": [{}] } },
+        headers: {},
+      });
+      mockClient.updatePost.mockResolvedValueOnce({
+        id: 3,
+        title: { rendered: "T" },
+        status: "draft",
+        link: "",
+        modified: "2026-01-01T00:00:00",
+      });
+      await postTools.handleUpdatePost(mockClient, { id: 3, content: `${embed}<p>New</p>` });
+      expect(mockClient.updatePost.mock.calls[0][0].content).toBe(`${embed}<p>New</p>`);
     });
 
     it("preserves Gutenberg block markup unchanged on update instead of stripping it via an HTML allowlist (regression: PR #209 review)", async () => {

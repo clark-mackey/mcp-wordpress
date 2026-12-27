@@ -27,6 +27,8 @@ export interface JSONSchemaProperty {
   pattern?: string;
   format?: string;
   default?: unknown;
+  /** Not sent to clients. The handler checks this content itself, because it must compare it with what is stored. */
+  checkedByHandler?: boolean;
 }
 
 // MCP Tool Definition

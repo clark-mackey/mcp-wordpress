@@ -12,6 +12,7 @@ import { CreatePostRequest, PostQueryParams, PostStatus, UpdatePostRequest, Word
 import { isPermissionError, preserveToolError } from "@/utils/error.js";
 import { ErrorHandlers } from "@/utils/enhancedError.js";
 import { validateId, validatePaginationParams, validatePostParams } from "@/utils/validation.js";
+import { assertSafeUpdate } from "../contentGuard.js";
 import { countWords, displayTitle, htmlToPlainText } from "@/utils/htmlText.js";
 import { WordPressDataStreamer, StreamingUtils, StreamingResult } from "@/utils/streaming.js";
 import { ContentViewOptions, contentView, formatModified, wantsContentView } from "../format.js";
@@ -394,8 +395,11 @@ export async function handleUpdatePost(
     const postId = validateId(params.id, "post ID");
 
     const { id: _id, ...updateData } = params;
-    // See handleCreatePost: the validated fields must be sent, not just updateData.
-    const validated = validatePostParams(updateData, true);
+    // Content is checked against the stored post, which may already hold a script; the rest as in
+    // handleCreatePost: the validated fields must be sent, not just updateData.
+    const { content, ...otherFields } = updateData;
+    const validated = validatePostParams(otherFields, true);
+    if (content !== undefined) await assertSafeUpdate(client, "post", postId, content);
 
     const updatedPost = await client.updatePost({ id: postId, ...updateData, ...validated });
 
